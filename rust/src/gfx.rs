@@ -54,6 +54,56 @@ pub fn theme(light: bool) -> Theme {
     }
 }
 
+/// Mélange `top` à `amount` sur 255 dans `base`.
+fn blend(base: u32, top: u32, amount: u32) -> u32 {
+    let mix = |shift: u32| ((((base >> shift) & 0xFF) * (255 - amount) + ((top >> shift) & 0xFF) * amount) / 255) << shift;
+    0xFF00_0000 | mix(16) | mix(8) | mix(0)
+}
+
+/// Vrai si un texte sombre se lit mieux sur ce fond.
+pub fn is_light(color: u32) -> bool {
+    let part = |shift: u32| (color >> shift) & 0xFF;
+    part(16) * 299 + part(8) * 587 + part(0) * 114 > 150_000
+}
+
+/// Thème clair ou sombre, avec éventuellement un fond imposé (celui de la barre des tâches).
+pub fn theme_on(light: bool, back: Option<u32>) -> Theme {
+    let Some(back) = back else { return theme(light) };
+    let light = is_light(back);
+    let mut t = theme(light);
+    let toward = if light { 0xFFFFFF } else { 0xFFFFFF };
+    t.back = back;
+    t.card = blend(back, toward, if light { 140 } else { 22 });
+    t.hover = blend(back, toward, if light { 200 } else { 40 });
+    if !light {
+        t.sub = 0xFFD6D6D6;
+        t.dim = 0xFFA0A0A0;
+    }
+    t
+}
+
+/// Manière de composer le panneau avec ce qu'il recouvre.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Style {
+    Solid,
+    /// Aucun fond : texte posé sur l'écran.
+    Clear,
+}
+
+pub fn theme_for(style: Style, light: bool, back: Option<u32>) -> Theme {
+    let mut t = theme_on(light, back);
+    if style == Style::Clear {
+        // presque invisible mais pas nul : le panneau reçoit encore les clics
+        t.back = 0x01000000;
+        t.card = 0x01000000;
+        t.hover = 0x40000000;
+        t.border = 0x00000000;
+        t.sub = 0xFFE4E4E4;
+        t.dim = 0xFFB4B4B4;
+    }
+    t
+}
+
 #[derive(Clone, Copy)]
 pub enum Align {
     Left,
@@ -91,6 +141,8 @@ pub struct Canvas {
     g: *mut GpGraphics,
     /// Largeur à refléter pour les langues écrites de droite à gauche.
     mirror: Option<f32>,
+    /// Ombre sous le texte, pour rester lisible sans fond.
+    shadow: std::cell::Cell<bool>,
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -102,10 +154,21 @@ impl Canvas {
         GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
         GdipSetTextRenderingHint(g, TextRenderingHintClearTypeGridFit);
         GdipScaleWorldTransform(g, scale, scale, MatrixOrderPrepend);
-        Canvas { g, mirror: None }
+        Canvas { g, mirror: None, shadow: std::cell::Cell::new(false) }
     }
 
     /// Les mises en page sont écrites de gauche à droite : ceci les retourne dans une fenêtre de cette largeur.
+    /// Décale l'origine (aperçus).
+    pub fn shift(&self, x: f32, y: f32) {
+        unsafe { GdipTranslateWorldTransform(self.g, x, y, MatrixOrderPrepend) };
+    }
+
+    /// Sur un fond transparent, ClearType rend mal : lissage ordinaire, avec une ombre si demandé.
+    pub fn over_transparency(&self, shadow: bool) {
+        unsafe { GdipSetTextRenderingHint(self.g, TextRenderingHintAntiAliasGridFit) };
+        self.shadow.set(shadow);
+    }
+
     pub fn mirrored(&mut self, width: f32) {
         self.mirror = crate::i18n::is_rtl().then_some(width);
     }
@@ -202,12 +265,18 @@ impl Canvas {
             GdipSetStringFormatAlign(format, alignment);
             GdipSetStringFormatLineAlign(format, StringAlignmentCenter);
             GdipSetStringFormatTrimming(format, StringTrimmingEllipsisCharacter);
-            let mut brush = null_mut();
-            GdipCreateSolidFill(color, &mut brush);
-            let layout = RectF { X: r.x, Y: r.y, Width: r.w, Height: r.h };
             let text = wide(text);
-            GdipDrawString(self.g, text.as_ptr(), -1, font, &layout, format, brush.cast());
-            GdipDeleteBrush(brush.cast());
+            let draw = |dx: f32, color: u32| {
+                let mut brush = null_mut();
+                GdipCreateSolidFill(color, &mut brush);
+                let layout = RectF { X: r.x + dx, Y: r.y + dx, Width: r.w, Height: r.h };
+                GdipDrawString(self.g, text.as_ptr(), -1, font, &layout, format, brush.cast());
+                GdipDeleteBrush(brush.cast());
+            };
+            if self.shadow.get() {
+                draw(1.0, 0xD0000000);
+            }
+            draw(0.0, color);
             GdipDeleteStringFormat(format);
             GdipDeleteFont(font);
             GdipDeleteFontFamily(font_family);
@@ -283,3 +352,53 @@ pub fn render_png(path: &str, width: f32, height: f32, scale: f32, draw: impl Fn
     release();
     ok
 }
+
+/// Image 32 bits avec transparence (alpha prémultiplié), dessinée puis confiée à `use_it`.
+unsafe fn with_argb(width: i32, height: i32, scale: f32, draw: impl FnOnce(&mut Canvas), use_it: impl FnOnce(HDC)) {
+    const PARGB32: i32 = 0x000E200B;
+    let (width, height) = (width.max(1), height.max(1));
+    let mut info: BITMAPINFO = std::mem::zeroed();
+    info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    let mut bits: *mut core::ffi::c_void = null_mut();
+    let section = CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    if section.is_null() || bits.is_null() {
+        return;
+    }
+    let memory = CreateCompatibleDC(null_mut());
+    let old = SelectObject(memory, section);
+    let mut image = null_mut();
+    if GdipCreateBitmapFromScan0(width, height, width * 4, PARGB32, bits as *const u8, &mut image) == 0 {
+        let mut g = null_mut();
+        if GdipGetImageGraphicsContext(image.cast(), &mut g) == 0 {
+            draw(&mut Canvas::new(g, scale));
+            GdipDeleteGraphics(g);
+        }
+        GdipDisposeImage(image.cast());
+        GdiFlush();
+        use_it(memory);
+    }
+    SelectObject(memory, old);
+    DeleteDC(memory);
+    DeleteObject(section);
+}
+
+/// Fenêtre « en couches » : chaque point garde sa transparence.
+pub fn present_layered(window: HWND, scale: f32, draw: impl FnOnce(&mut Canvas)) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, UpdateLayeredWindow, ULW_ALPHA};
+    unsafe {
+        let mut client = std::mem::zeroed();
+        GetClientRect(window, &mut client);
+        let size = windows_sys::Win32::Foundation::SIZE { cx: client.right, cy: client.bottom };
+        with_argb(size.cx, size.cy, scale, draw, |memory| {
+            let origin = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+            // 0 : mélange « source au-dessus » ; 1 : alpha par point
+            let blend = BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: 1 };
+            UpdateLayeredWindow(window, null_mut(), null(), &size, memory, &origin, 0, &blend, ULW_ALPHA);
+        });
+    }
+}
+

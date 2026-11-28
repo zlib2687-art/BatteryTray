@@ -4,7 +4,7 @@ use crate::app::{self, App};
 use crate::autonomy::Sample;
 use crate::devices::Kind;
 use crate::flyout::{self, Chart, Hit, Model, Row};
-use crate::gfx;
+use crate::gfx::{self, Style};
 use crate::i18n::{self, t};
 use crate::strings::LANGUAGES;
 use crate::panel::{self, Action, Draft, Known};
@@ -60,7 +60,17 @@ pub fn register(instance: HINSTANCE) {
 }
 
 fn build_model(app: &App, expanded: Option<&str>) -> Model {
-    let light = system::light_theme("AppsUseLightTheme");
+    let (style, light, back) = match app.settings.theme {
+        // sombre : vraiment noir
+        1 => (Style::Solid, false, Some(0xFF000000)),
+        2 => (Style::Solid, true, None),
+        3 => (Style::Clear, false, None),
+        // automatique : la couleur de la barre des tâches
+        _ => {
+            let back = system::taskbar_color();
+            (Style::Solid, gfx::is_light(back), Some(back))
+        }
+    };
     let rows: Vec<Row> = app
         .visible()
         .iter()
@@ -78,7 +88,7 @@ fn build_model(app: &App, expanded: Option<&str>) -> Model {
         })
         .collect();
     let expanded = expanded.filter(|id| rows.iter().any(|r| r.id == *id)).map(|id| (id.to_string(), chart(app.estimator.samples(id))));
-    Model { rows, light, expanded }
+    Model { rows, light, back, style, expanded }
 }
 
 fn chart(samples: Vec<Sample>) -> Chart {
@@ -113,7 +123,29 @@ fn place(window: HWND, height: f32, scale: f32) {
     let margin = (12.0 * scale) as i32;
     unsafe {
         SetWindowPos(window, HWND_TOPMOST, work.right - w - margin, (work.bottom - h - margin).max(work.top), w, h, SWP_NOACTIVATE);
-        InvalidateRect(window, null(), 0);
+    }
+    redraw(window);
+}
+
+/// Transparent : fenêtre « en couches », redessinée sur demande.
+fn layered(style: Style) -> bool {
+    style == Style::Clear
+}
+
+fn draw_flyout(c: &mut gfx::Canvas, f: &Flyout) {
+    c.mirrored(flyout::WIDTH);
+    flyout::draw(c, &f.model, f.hover);
+}
+
+fn redraw(window: HWND) {
+    let presented = FLY.with(|f| {
+        let guard = f.try_borrow().ok()?;
+        let f = guard.as_ref().filter(|f| layered(f.model.style))?;
+        gfx::present_layered(window, f.scale, |c| draw_flyout(c, f));
+        Some(())
+    });
+    if presented.is_none() {
+        unsafe { InvalidateRect(window, null(), 0) };
     }
 }
 
@@ -138,7 +170,8 @@ pub fn toggle_flyout() {
     let scale = monitor().1 * percent as f32 / 100.0;
     let name = wide(FLYOUT);
     unsafe {
-        let window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, name.as_ptr(), name.as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), GetModuleHandleW(null()), null());
+        let extended = if layered(model.style) { WS_EX_LAYERED } else { 0 };
+        let window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | extended, name.as_ptr(), name.as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), GetModuleHandleW(null()), null());
         if window.is_null() {
             return;
         }
@@ -195,10 +228,11 @@ unsafe extern "system" fn flyout_proc(window: HWND, msg: u32, wparam: WPARAM, lp
             let painted = FLY.with(|f| {
                 let guard = f.try_borrow().ok()?;
                 let f = guard.as_ref()?;
-                gfx::paint(window, f.scale, |c| {
-                    c.mirrored(flyout::WIDTH);
-                    flyout::draw(c, &f.model, f.hover);
-                });
+                // la fenêtre transparente est dessinée par redraw : il suffit de valider
+                if layered(f.model.style) {
+                    return None;
+                }
+                gfx::paint(window, f.scale, |c| draw_flyout(c, f));
                 Some(())
             });
             if painted.is_none() {
@@ -217,7 +251,7 @@ unsafe extern "system" fn flyout_proc(window: HWND, msg: u32, wparam: WPARAM, lp
                 changed
             });
             if changed {
-                InvalidateRect(window, null(), 0);
+                redraw(window);
             }
             0
         }
@@ -280,7 +314,7 @@ pub fn open_settings() {
         let known = a.state.devices.iter().map(|d| Known { id: d.reading.id.clone(), name: d.reading.name.clone(), kind: d.reading.kind }).collect();
         let mut settings = a.settings.clone();
         settings.remember(a.state.devices.iter().map(|d| d.reading.id.as_str()));
-        Draft { settings, startup: system::startup_enabled(), known, page: 0, selected: 0, editing: false, list: None }
+        Draft { settings, startup: system::startup_enabled(), known, page: 0, selected: 0, editing: false, list: None, themes: false }
     }) else {
         return;
     };
@@ -358,7 +392,7 @@ unsafe extern "system" fn settings_proc(window: HWND, msg: u32, wparam: WPARAM, 
                 match action {
                     Some(a) => p.draft.act(a),
                     None => {
-                        (p.draft.editing, p.draft.list) = (false, None);
+                        (p.draft.editing, p.draft.list, p.draft.themes) = (false, None, false);
                         None
                     }
                 }
@@ -381,7 +415,9 @@ unsafe extern "system" fn settings_proc(window: HWND, msg: u32, wparam: WPARAM, 
         }
         WM_CHAR => {
             // liste ouverte : Échap et Entrée la referment sans fermer la fenêtre
-            let closed = matches!(wparam as u32, 0x1B | 0x0D) && PANEL.with(|p| p.borrow_mut().as_mut().is_some_and(|p| p.draft.list.take().is_some()));
+            let closed = matches!(wparam as u32, 0x1B | 0x0D) && PANEL.with(|p| p.borrow_mut().as_mut().is_some_and(|p| {
+                p.draft.list.take().is_some() | std::mem::take(&mut p.draft.themes)
+            }));
             if closed {
                 InvalidateRect(window, null(), 0);
                 return 0;
@@ -417,15 +453,35 @@ unsafe extern "system" fn settings_proc(window: HWND, msg: u32, wparam: WPARAM, 
 pub fn previews(folder: &str) {
     for (code, _) in LANGUAGES {
         i18n::set(code);
-        let draft = Draft { settings: Settings::default(), startup: true, known: Vec::new(), page: 0, selected: 0, editing: false, list: None };
+        let draft = Draft { settings: Settings::default(), startup: true, known: Vec::new(), page: 0, selected: 0, editing: false, list: None, themes: false };
         gfx::render_png(&format!("{folder}\\langue-{code}.png"), panel::WIDTH, panel::HEIGHT, 1.0, |c| {
             c.mirrored(panel::WIDTH);
             panel::draw(c, &draft, false);
         });
     }
     i18n::set(&std::env::var("BATTERYTRAY_LANG").unwrap_or_else(|_| "fr".into()));
+    // icônes en anneau aux tailles de la barre, chaque pixel agrandi
+    gfx::render_png(&format!("{folder}\\icones-anneau.png"), 300.0, 130.0, 2.0, |c| {
+        c.fill(gfx::rect(0.0, 0.0, 300.0, 130.0), 0.0, 0xFF1C1C1C);
+        let kinds = [Kind::Headset, Kind::Mouse, Kind::Keyboard, Kind::Gamepad, Kind::Microphone, Kind::Other];
+        let mut y = 8.0;
+        for (size, zoom) in [(16, 2.0f32), (24, 1.5), (32, 1.0)] {
+            for (i, &kind) in kinds.iter().enumerate() {
+                for (n, pixel) in crate::icon::ring(kind, [65, 35, 100, 80, 15, 50][i], 0xFFFFFF, size).into_iter().enumerate() {
+                    let (px, py) = (n as i32 % size, n as i32 / size);
+                    c.fill(gfx::rect(8.0 + i as f32 * 48.0 + px as f32 * zoom, y + py as f32 * zoom, zoom, zoom), 0.0, pixel);
+                }
+            }
+            y += size as f32 * zoom + 8.0;
+        }
+    });
     for light in [false, true] {
-        let draft = Draft { settings: Settings::default(), startup: true, known: Vec::new(), page: 0, selected: 0, editing: false, list: Some(0) };
+        let draft = Draft { settings: Settings::default(), startup: true, known: Vec::new(), page: 1, selected: 0, editing: false, list: None, themes: true };
+        gfx::render_png(&format!("{folder}\\liste-themes-{}.png", if light { "clair" } else { "sombre" }), panel::WIDTH, panel::HEIGHT, 1.0, |c| {
+            c.mirrored(panel::WIDTH);
+            panel::draw(c, &draft, light);
+        });
+        let draft = Draft { settings: Settings::default(), startup: true, known: Vec::new(), page: 0, selected: 0, editing: false, list: Some(0), themes: false };
         let suffix = if light { "clair" } else { "sombre" };
         gfx::render_png(&format!("{folder}\\liste-langues-{suffix}.png"), panel::WIDTH, panel::HEIGHT, 1.0, |c| {
             c.mirrored(panel::WIDTH);
@@ -446,17 +502,30 @@ pub fn previews(folder: &str) {
                 extra: if kind == Kind::Mouse && !offline { "1600 DPI · 1000 Hz".into() } else { String::new() },
             })
             .collect();
-        let model = Model { rows, light, expanded: Some(("a".into(), chart(samples.clone()))) };
-        gfx::render_png(&format!("{folder}\\flyout-{suffix}.png"), flyout::WIDTH, flyout::height(&model), 2.0, |c| {
-            c.mirrored(flyout::WIDTH);
-            flyout::draw(c, &model, None);
-        });
+        let model = Model { rows, light, back: None, style: Style::Solid, expanded: Some(("a".into(), chart(samples.clone()))) };
+        // aperçu avec une barre des tâches colorée
+        let accent = Model { rows: Vec::new(), light: false, back: Some(0xFF1F3A68), style: Style::Solid, expanded: None };
+        let accent = Model { rows: model.rows.iter().map(|r| Row { id: r.id.clone(), name: r.name.clone(), line: r.line.clone(), extra: r.extra.clone(), ..*r }).collect(), ..accent };
+        gfx::render_png(&format!("{folder}\\flyout-barre.png"), flyout::WIDTH, flyout::height(&accent), 2.0, |c| flyout::draw(c, &accent, None));
+        // sombre et transparent, posés sur un fond coloré
+        for (name, style, back) in [("sombre-noir", Style::Solid, Some(0xFF000000)), ("transparent", Style::Clear, None)] {
+            let themed = Model { rows: accent.rows.iter().map(|r| Row { id: r.id.clone(), name: r.name.clone(), line: r.line.clone(), extra: r.extra.clone(), ..*r }).collect(), light: false, back, style, expanded: None };
+            let h = flyout::height(&themed);
+            gfx::render_png(&format!("{folder}\\theme-{name}-{suffix}.png"), flyout::WIDTH + 24.0, h + 24.0, 2.0, |c| {
+                for k in 0..12 {
+                    let color = [0xFF2E6FB0, 0xFF7A3E9D, 0xFF2F8F6B, 0xFFB0652E][k % 4];
+                    c.fill(gfx::rect(k as f32 * 28.0, 0.0, 28.0, h + 24.0), 0.0, color);
+                }
+                c.shift(12.0, 12.0);
+                flyout::draw(c, &themed, None);
+            });
+        }
 
         let mut settings = Settings::default();
         settings.devices = names.iter().map(|n| Pref { id: n.0.into(), ..Default::default() }).collect();
         for page in 0..4 {
             let known = names.iter().map(|n| Known { id: n.0.into(), name: n.1.into(), kind: n.2 }).collect();
-            let draft = Draft { settings: settings.clone(), startup: true, known, page, selected: 0, editing: false, list: None };
+            let draft = Draft { settings: settings.clone(), startup: true, known, page, selected: 0, editing: false, list: None, themes: false };
             gfx::render_png(&format!("{folder}\\parametres-{page}-{suffix}.png"), panel::WIDTH, panel::HEIGHT, 1.0, |c| {
                 c.mirrored(panel::WIDTH);
                 panel::draw(c, &draft, light);

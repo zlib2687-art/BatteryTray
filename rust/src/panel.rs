@@ -4,7 +4,7 @@ use crate::devices::Kind;
 use crate::gfx::{rect, theme, Align, Canvas, Rect, Theme};
 use crate::i18n::{t, tf};
 use crate::strings::LANGUAGES;
-use crate::settings::{Settings, POLL_CHOICES, SCALE_CHOICES};
+use crate::settings::{color_of, Settings, COLORS, POLL_CHOICES, SCALE_CHOICES, THEMES};
 
 pub const WIDTH: f32 = 720.0;
 pub const HEIGHT: f32 = 540.0;
@@ -33,6 +33,8 @@ pub struct Draft {
     pub editing: bool,
     /// Liste des langues ouverte : rang du premier choix affiché.
     pub list: Option<usize>,
+    /// Liste des thèmes ouverte.
+    pub themes: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -53,17 +55,23 @@ pub enum Toggle {
     NotifyLow,
     NotifyFull,
     Shown,
+    IconTime,
+    IconRing,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
     Page(usize),
     OpenLanguages,
+    OpenThemes,
+    Theme(u8),
     /// `None` = langue de Windows.
     Language(Option<usize>),
     Flip(Toggle),
     Step(Field, i32),
     Select(usize),
+    /// Couleur de l\'appareil choisi (0 = automatique).
+    Color(u8),
     EditName,
     Move(i32),
     Ok,
@@ -101,6 +109,9 @@ impl Draft {
         if action != Action::OpenLanguages {
             self.list = None;
         }
+        if action != Action::OpenThemes {
+            self.themes = false;
+        }
         match action {
             Action::Ok => return Some(true),
             Action::Cancel => return Some(false),
@@ -110,8 +121,15 @@ impl Draft {
                 let first = self.language_slot().saturating_sub(VISIBLE / 2).min(CHOICES - VISIBLE);
                 self.list = self.list.is_none().then_some(first);
             }
+            Action::OpenThemes => self.themes = !self.themes,
+            Action::Theme(choice) => self.settings.theme = choice,
             Action::Language(i) => self.settings.language = i.map_or_else(String::new, |i| LANGUAGES[i].0.into()),
             Action::Select(i) => self.selected = i,
+            Action::Color(choice) => {
+                if let Some(i) = self.current() {
+                    self.settings.devices[i].color = choice;
+                }
+            }
             Action::EditName => self.editing = true,
             Action::Move(by) => {
                 let listed = self.listed();
@@ -126,6 +144,8 @@ impl Draft {
                 Toggle::Brand => self.settings.brand_colors = !self.settings.brand_colors,
                 Toggle::NotifyLow => self.settings.notify_low = !self.settings.notify_low,
                 Toggle::NotifyFull => self.settings.notify_full = !self.settings.notify_full,
+                Toggle::IconTime => self.settings.icon_time = !self.settings.icon_time,
+                Toggle::IconRing => self.settings.icon_ring = !self.settings.icon_ring,
                 Toggle::Shown => {
                     if let Some(i) = self.current() {
                         self.settings.devices[i].hidden = !self.settings.devices[i].hidden;
@@ -256,7 +276,9 @@ pub fn draw(c: &Canvas, d: &Draft, light: bool) -> Zones {
             toggle(c, &t, &mut zones, at(1), crate::i18n::t("set.brandColors"), s.brand_colors, Toggle::Brand);
             stepper(c, &t, &mut zones, at(2), crate::i18n::t("set.orange"), &format!("{} %", s.orange_below), Field::Orange);
             stepper(c, &t, &mut zones, at(3), crate::i18n::t("set.red"), &format!("{} %", s.red_below), Field::Red);
-        }
+            toggle(c, &t, &mut zones, at(4), crate::i18n::t("set.iconTime"), s.icon_time, Toggle::IconTime);
+            toggle(c, &t, &mut zones, at(5), crate::i18n::t("set.iconRing"), s.icon_ring, Toggle::IconRing);
+                    }
         2 => {
             toggle(c, &t, &mut zones, at(0), crate::i18n::t("menu.notifyLow"), s.notify_low, Toggle::NotifyLow);
             toggle(c, &t, &mut zones, at(1), crate::i18n::t("menu.notifyFull"), s.notify_full, Toggle::NotifyFull);
@@ -272,7 +294,50 @@ pub fn draw(c: &Canvas, d: &Draft, light: bool) -> Zones {
     if d.page == 0 {
         draw_languages(c, &t, &mut zones, d, at(2));
     }
+    if d.page == 1 {
+        draw_themes(c, &t, &mut zones, d, at(6));
+    }
     zones
+}
+
+/// Champ d'une liste déroulante ; renvoie son rectangle.
+fn combo(c: &Canvas, theme: &Theme, zones: &mut Zones, y: f32, label: &str, value: &str, open: bool, action: Action) -> Rect {
+    let r = row(c, theme, y, label);
+    let field = rect(r.x + r.w - 234.0, r.y + 7.0, 220.0, 30.0);
+    c.fill(field, 5.0, theme.hover);
+    c.stroke(field, 5.0, if open { theme.accent } else { theme.border }, if open { 1.6 } else { 1.0 });
+    c.text(rect(field.x + 10.0, field.y, field.w - 38.0, field.h), value, 12.5, theme.text, Align::Left);
+    c.symbol(rect(field.x + field.w - 28.0, field.y, 22.0, field.h), if open { '\u{E70E}' } else { '\u{E70D}' }, 10.0, theme.sub);
+    zones.push((field, action));
+    field
+}
+
+/// Un choix de liste déroulante.
+fn choice(c: &Canvas, theme: &Theme, zones: &mut Zones, item: Rect, label: &str, selected: bool, action: Action) {
+    if selected {
+        c.fill(item, 4.0, theme.hover);
+        c.fill(rect(item.x, item.y + 7.0, 3.0, ITEM - 14.0), 1.5, theme.accent);
+    }
+    c.text(rect(item.x + 10.0, item.y, item.w - 12.0, item.h), label, 12.5, theme.text, Align::Left);
+    zones.push((item, action));
+}
+
+/// Choix du thème du panneau ; la liste s'ouvre vers le haut, la ligne étant près du bas de la fenêtre.
+fn draw_themes(c: &Canvas, theme: &Theme, zones: &mut Zones, d: &Draft, y: f32) {
+    let chosen = usize::from(d.settings.theme).min(THEMES.len() - 1);
+    let field = combo(c, theme, zones, y, t("set.theme"), t(THEMES[chosen]), d.themes, Action::OpenThemes);
+    if !d.themes {
+        return;
+    }
+    let height = THEMES.len() as f32 * ITEM + 8.0;
+    let list = rect(field.x, field.y - height - 2.0, field.w, height);
+    c.fill(list, 6.0, theme.back);
+    c.fill(list, 6.0, theme.card);
+    c.stroke(list, 6.0, theme.border, 1.0);
+    for (i, key) in THEMES.into_iter().enumerate() {
+        let item = rect(list.x + 4.0, list.y + 4.0 + i as f32 * ITEM, list.w - 8.0, ITEM);
+        choice(c, theme, zones, item, t(key), i == chosen, Action::Theme(i as u8));
+    }
 }
 
 fn language_name(slot: usize) -> &'static str {
@@ -281,13 +346,7 @@ fn language_name(slot: usize) -> &'static str {
 
 /// Choix de la langue : une liste déroulante.
 fn draw_languages(c: &Canvas, theme: &Theme, zones: &mut Zones, d: &Draft, y: f32) {
-    let r = row(c, theme, y, t("set.language"));
-    let field = rect(r.x + r.w - 234.0, r.y + 7.0, 220.0, 30.0);
-    c.fill(field, 5.0, theme.hover);
-    c.stroke(field, 5.0, if d.list.is_some() { theme.accent } else { theme.border }, if d.list.is_some() { 1.6 } else { 1.0 });
-    c.text(rect(field.x + 10.0, field.y, field.w - 38.0, field.h), language_name(d.language_slot()), 12.5, theme.text, Align::Left);
-    c.symbol(rect(field.x + field.w - 28.0, field.y, 22.0, field.h), if d.list.is_some() { '\u{E70E}' } else { '\u{E70D}' }, 10.0, theme.sub);
-    zones.push((field, Action::OpenLanguages));
+    let field = combo(c, theme, zones, y, t("set.language"), language_name(d.language_slot()), d.list.is_some(), Action::OpenLanguages);
 
     let Some(first) = d.list else { return };
     let list = rect(field.x, field.y + field.h + 2.0, field.w, VISIBLE as f32 * ITEM + 8.0);
@@ -297,17 +356,33 @@ fn draw_languages(c: &Canvas, theme: &Theme, zones: &mut Zones, d: &Draft, y: f3
     for line in 0..VISIBLE {
         let slot = first + line;
         let item = rect(list.x + 4.0, list.y + 4.0 + line as f32 * ITEM, list.w - 16.0, ITEM);
-        if slot == d.language_slot() {
-            c.fill(item, 4.0, theme.hover);
-            c.fill(rect(item.x, item.y + 7.0, 3.0, ITEM - 14.0), 1.5, theme.accent);
-        }
-        c.text(rect(item.x + 10.0, item.y, item.w - 12.0, item.h), language_name(slot), 12.5, theme.text, Align::Left);
-        zones.push((item, Action::Language(slot.checked_sub(1))));
+        choice(c, theme, zones, item, language_name(slot), slot == d.language_slot(), Action::Language(slot.checked_sub(1)));
     }
     let track = list.h - 8.0;
     let thumb = track * VISIBLE as f32 / CHOICES as f32;
     let top = list.y + 4.0 + (track - thumb) * first as f32 / (CHOICES - VISIBLE) as f32;
     c.fill(rect(list.x + list.w - 8.0, top, 3.0, thumb), 1.5, theme.sub);
+}
+
+/// Pastilles de couleur : « automatique » (cercle vide) puis les couleurs proposées.
+fn draw_colors(c: &Canvas, theme: &Theme, zones: &mut Zones, y: f32, chosen: u8) {
+    let r = row(c, theme, y, t("set.col.color"));
+    let light = crate::gfx::is_light(theme.back);
+    let start = r.x + r.w - 14.0 - (COLORS.len() + 1) as f32 * 28.0;
+    for choice in 0..=COLORS.len() as u8 {
+        let dot = rect(start + f32::from(choice) * 28.0 + 3.0, r.y + 11.0, 22.0, 22.0);
+        match color_of(choice, light) {
+            Some(rgb) => c.fill(dot, 11.0, 0xFF00_0000 | rgb),
+            None => {
+                c.stroke(dot, 11.0, theme.sub, 1.4);
+                c.text(dot, "A", 11.0, theme.sub, Align::Center);
+            }
+        }
+        if choice == chosen {
+            c.stroke(rect(dot.x - 3.0, dot.y - 3.0, 28.0, 28.0), 14.0, theme.text, 1.6);
+        }
+        zones.push((dot, Action::Color(choice)));
+    }
 }
 
 /// Icône de la police système pour un type d'appareil.
@@ -369,6 +444,8 @@ fn draw_devices(c: &Canvas, theme: &Theme, zones: &mut Zones, d: &Draft) {
     let rated = if pref.rated == 0 { t("ui.auto").to_string() } else { format!("{} h", pref.rated) };
     stepper(c, theme, zones, y, t("set.col.rated"), &rated, Field::Rated);
     y += 48.0;
+    draw_colors(c, theme, zones, y, pref.color);
+    y += 48.0;
     button(c, theme, zones, rect(LEFT, y, 110.0, 30.0), t("set.up"), false, Action::Move(-1));
     button(c, theme, zones, rect(LEFT + 120.0, y, 110.0, 30.0), t("set.down"), false, Action::Move(1));
 }
@@ -382,7 +459,23 @@ mod tests {
         let mut settings = Settings::default();
         settings.devices = ["a", "b"].map(|id| Pref { id: id.into(), ..Default::default() }).to_vec();
         let known = ["a", "b"].map(|id| Known { id: id.into(), name: id.into(), kind: Kind::Mouse }).into();
-        Draft { settings, startup: true, known, page: 3, selected: 0, editing: false, list: None }
+        Draft { settings, startup: true, known, page: 3, selected: 0, editing: false, list: None, themes: false }
+    }
+
+    #[test]
+    fn device_color_and_new_switches() {
+        let mut d = draft();
+        d.act(Action::Color(4));
+        d.act(Action::Flip(Toggle::IconRing));
+        d.act(Action::Flip(Toggle::IconTime));
+        d.act(Action::OpenThemes);
+        assert!(d.themes);
+        d.act(Action::Theme(3));
+        assert!(!d.themes);
+        assert_eq!(d.settings.devices[0].color, 4);
+        // l'anneau est actif par défaut : le basculer le coupe
+        assert!(!d.settings.icon_ring && d.settings.icon_time);
+        assert_eq!(d.settings.theme, 3);
     }
 
     #[test]

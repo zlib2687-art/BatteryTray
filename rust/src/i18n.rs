@@ -67,7 +67,10 @@ pub fn font() -> &'static str {
 }
 
 fn lookup(language: usize, key: &str) -> Option<&'static str> {
-    KEYS.iter().position(|&k| k == key).map(|i| TEXTS[language][i])
+    KEYS.iter().position(|&k| k == key).map(|i| TEXTS[language][i]).or_else(|| {
+        use crate::strings_extra as extra;
+        extra::KEYS.iter().position(|&k| k == key).map(|i| extra::TEXTS[language][i])
+    })
 }
 
 pub fn t(key: &'static str) -> &'static str {
