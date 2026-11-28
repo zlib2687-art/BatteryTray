@@ -36,8 +36,12 @@ Pour les AirPods, Beats et Fast Pair, l'application écoute passivement les anno
 ## Fonctions
 
 - Une icône par appareil (pictogramme et pourcentage), infobulle
+- Icône en anneau par défaut ; au choix : pictogramme et pourcentage ou temps restant (anneau désactivé) ; couleur par appareil
 - Souris Logitech et Razer : DPI et fréquence d'interrogation en cours (panneau et infobulle), suivis en continu : relecture
   toutes les 0,4 s environ tant que le clavier ou la souris servent, aucune après 15 s d'inactivité
+- Thème du panneau : automatique (couleur de la barre des tâches), sombre (noir), clair ou transparent
+- Icônes placées d'office à côté de l'horloge, hors du menu « ^ » : l'application écrit ce réglage de Windows (non
+  documenté) pour ses seules icônes, et seulement tant que vous n'avez rien choisi. Une icône que vous rangez dans « ^ » y reste.
 - Panneau au clic : cartes, autonomie et temps de charge estimés, graphique depuis la dernière charge
 - Paramètres (double-clic) : actualisation, démarrage avec Windows, taille, couleurs, seuils, notifications, appareils
 - Notifications « batterie faible » et « charge terminée »

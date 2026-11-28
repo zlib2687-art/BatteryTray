@@ -2,7 +2,7 @@
 
 use crate::autonomy::Sample;
 use crate::devices::Kind;
-use crate::gfx::{rect, theme, Align, Canvas, Rect};
+use crate::gfx::{rect, theme_for, Align, Canvas, Rect, Style};
 use crate::i18n;
 
 pub const WIDTH: f32 = 312.0;
@@ -37,6 +37,9 @@ pub struct Chart {
 pub struct Model {
     pub rows: Vec<Row>,
     pub light: bool,
+    /// Fond imposé (couleur de la barre des tâches).
+    pub back: Option<u32>,
+    pub style: Style,
     pub expanded: Option<(String, Chart)>,
 }
 
@@ -116,9 +119,21 @@ fn pictogram(c: &Canvas, kind: Kind, tile: Rect, color: u32) {
     }
 }
 
+/// Fond du panneau selon le thème.
+fn background(c: &Canvas, m: &Model) {
+    let t = theme_for(m.style, m.light, m.back);
+    let h = height(m);
+    if m.style == Style::Clear {
+        c.over_transparency(true);
+        c.fill(rect(0.0, 0.0, WIDTH, h), 8.0, t.back);
+    } else {
+        c.fill(rect(-2.0, -2.0, WIDTH + 4.0, h + 4.0), 0.0, t.back);
+    }
+}
+
 pub fn draw(c: &Canvas, m: &Model, hover: Option<Hit>) {
-    let t = theme(m.light);
-    c.fill(rect(-2.0, -2.0, WIDTH + 4.0, height(m) + 4.0), 0.0, t.back);
+    let t = theme_for(m.style, m.light, m.back);
+    background(c, m);
     c.strong(rect(PAD + 4.0, 10.0, 220.0, 24.0), i18n::t("app.title"), 15.0, t.text, Align::Left);
     if hover == Some(Hit::Gear) {
         c.fill(gear(), 6.0, t.hover);
@@ -164,7 +179,7 @@ pub fn draw(c: &Canvas, m: &Model, hover: Option<Hit>) {
 
         if open == Some(i) {
             if let Some((_, chart)) = &m.expanded {
-                draw_chart(c, chart, y, row, m.light);
+                draw_chart(c, chart, y, row, m);
             }
         }
     }
@@ -186,8 +201,8 @@ pub fn range(samples: &[Sample]) -> (u8, u8) {
     (low as u8, high as u8)
 }
 
-fn draw_chart(c: &Canvas, chart: &Chart, top: f32, row: &Row, light: bool) {
-    let t = theme(light);
+fn draw_chart(c: &Canvas, chart: &Chart, top: f32, row: &Row, m: &Model) {
+    let t = theme_for(m.style, m.light, m.back);
     let area = rect(PAD + 8.0, top + row_height(row) - 2.0, WIDTH - 2.0 * (PAD + 8.0), CHART - 28.0);
     let grid = (t.sub & 0x00FF_FFFF) | 0x4600_0000;
     for k in 0..3 {
@@ -236,7 +251,7 @@ mod tests {
             id: id.into(), name: id.into(), kind: Kind::Mouse, percent: 50, estimated: false, offline: false,
             charging: false, line: String::new(), extra: String::new(), status: 0,
         };
-        let mut m = Model { rows: vec![row("a"), row("b")], light: false, expanded: None };
+        let mut m = Model { rows: vec![row("a"), row("b")], light: false, back: None, style: Style::Solid, expanded: None };
         assert_eq!(hit(&m, 280.0, 20.0), Some(Hit::Gear));
         assert_eq!(hit(&m, 50.0, HEADER + 10.0), Some(Hit::Row(0)));
         let before = height(&m);

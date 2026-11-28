@@ -2,6 +2,18 @@
 
 pub const POLL_CHOICES: [u32; 4] = [1, 2, 5, 10];
 pub const SCALE_CHOICES: [u32; 4] = [85, 100, 125, 150];
+/// Thèmes du panneau : clé du texte de chacun.
+/// « automatique » suit la couleur de la barre des tâches.
+pub const THEMES: [&str; 4] = ["ui.auto", "theme.dark", "theme.light", "theme.clear"];
+/// Couleurs au choix par appareil (0xRRGGBB, pour fond sombre) ; le réglage 0 = automatique.
+pub const COLORS: [u32; 8] = [0x00B8FC, 0x44D62C, 0xFF4D4D, 0xFF9500, 0xFFD60A, 0xB57BFF, 0xFF6FB5, 0x2ED9C3];
+
+/// Couleur choisie, assombrie sur fond clair ; `None` = automatique.
+pub fn color_of(choice: u8, light: bool) -> Option<u32> {
+    let rgb = *COLORS.get(usize::from(choice).checked_sub(1)?)?;
+    let shade = |shift: u32| (((rgb >> shift) & 0xFF) * if light { 62 } else { 100 } / 100) << shift;
+    Some(shade(16) | shade(8) | shade(0))
+}
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Pref {
@@ -13,6 +25,8 @@ pub struct Pref {
     pub low: u8,
     /// 0 = autonomie connue ou mesurée.
     pub rated: u32,
+    /// 0 = automatique, sinon rang dans `COLORS` à partir de 1.
+    pub color: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +41,11 @@ pub struct Settings {
     pub notify_low: bool,
     pub notify_full: bool,
     pub low_threshold: u8,
+    /// Temps restant à la place du pourcentage sur l'icône.
+    pub icon_time: bool,
+    pub icon_ring: bool,
+    /// Thème du panneau, rang dans `THEMES`.
+    pub theme: u8,
     /// Dans l'ordre d'affichage.
     pub devices: Vec<Pref>,
 }
@@ -43,6 +62,9 @@ impl Default for Settings {
             notify_low: true,
             notify_full: true,
             low_threshold: 20,
+            icon_time: false,
+            icon_ring: true,
+            theme: 0,
             devices: Vec::new(),
         }
     }
@@ -70,6 +92,7 @@ impl Settings {
         if !crate::strings::LANGUAGES.iter().any(|l| l.0 == self.language) {
             self.language.clear();
         }
+        self.theme = self.theme.min(THEMES.len() as u8 - 1);
         self.poll_minutes = self.poll_minutes.clamp(1, 60);
         self.scale = self.scale.clamp(70, 200);
         self.orange_below = self.orange_below.clamp(2, 100);
@@ -78,6 +101,7 @@ impl Settings {
         for d in &mut self.devices {
             d.low = d.low.min(99);
             d.rated = d.rated.min(9999);
+            d.color = d.color.min(COLORS.len() as u8);
             d.name = d.name.chars().filter(|c| !c.is_control()).take(40).collect();
         }
     }
@@ -95,9 +119,10 @@ impl Settings {
             self.low_threshold
         );
         text += &format!("lang\t{}\n", self.language);
+        text += &format!("icon_time\t{}\nring\t{}\npanel_theme\t{}\n", self.icon_time as u8, self.icon_ring as u8, self.theme);
         for d in &self.devices {
             let name: String = d.name.chars().filter(|c| !c.is_control()).collect();
-            text += &format!("device\t{}\t{}\t{}\t{}\t{}\n", d.id, d.hidden as u8, name, d.low, d.rated);
+            text += &format!("device\t{}\t{}\t{}\t{}\t{}\t{}\n", d.id, d.hidden as u8, name, d.low, d.rated, d.color);
         }
         text
     }
@@ -106,13 +131,14 @@ impl Settings {
         let mut s = Settings::default();
         for line in text.lines() {
             let f: Vec<&str> = line.split('\t').collect();
-            if f.len() == 6 && f[0] == "device" {
+            if (f.len() == 6 || f.len() == 7) && f[0] == "device" {
                 s.devices.push(Pref {
                     id: f[1].into(),
                     hidden: f[2] == "1",
                     name: f[3].into(),
                     low: f[4].parse().unwrap_or(0),
                     rated: f[5].parse().unwrap_or(0),
+                    color: f.get(6).and_then(|v| v.parse().ok()).unwrap_or(0),
                 });
                 continue;
             }
@@ -132,6 +158,11 @@ impl Settings {
                 "notify_low" => s.notify_low = n == 1,
                 "notify_full" => s.notify_full = n == 1,
                 "low" => s.low_threshold = small,
+                "icon_time" => s.icon_time = n == 1,
+                "ring" => s.icon_ring = n == 1,
+                "panel_theme" => s.theme = small,
+                // versions 0.20 et 0.21 : sombre et clair gardés, transparent renuméroté, le reste redevient automatique
+                "theme" => s.theme = match n { 1 | 2 => small, 6 => 3, _ => 0 },
                 _ => {}
             }
         }
@@ -159,9 +190,17 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let mut s = Settings { scale: 125, brand_colors: false, language: "ar-TN".into(), ..Default::default() };
-        s.devices.push(Pref { id: "a".into(), hidden: true, name: "Ma souris".into(), low: 30, rated: 80 });
+        let mut s = Settings { scale: 125, brand_colors: false, language: "ar-TN".into(), icon_ring: true, theme: 3, ..Default::default() };
+        s.devices.push(Pref { id: "a".into(), hidden: true, name: "Ma souris".into(), low: 30, rated: 80, color: 3 });
         assert_eq!(Settings::parse(&s.serialize()), s);
+        let old = |n: u32| Settings::parse(&format!("theme\t{n}")).theme;
+        assert_eq!([old(1), old(2), old(3), old(4), old(5), old(6)], [1, 2, 0, 0, 0, 3]);
+        assert_eq!(Settings::parse("panel_theme\t200").theme, 3);
+        // réglage absent : anneau actif ; refus enregistré : respecté
+        assert!(Settings::parse("").icon_ring && !Settings::parse("ring\t0").icon_ring);
+        // réglages d'une version précédente, sans couleur
+        assert_eq!(Settings::parse("device\ta\t0\t\t0\t0").devices[0].color, 0);
+        assert_eq!((color_of(0, false), color_of(1, false), color_of(9, false)), (None, Some(0x00B8FC), None));
     }
 
     #[test]

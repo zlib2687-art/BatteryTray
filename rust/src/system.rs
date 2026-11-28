@@ -162,3 +162,32 @@ pub fn used_within(millis: u32) -> bool {
     let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
     unsafe { GetLastInputInfo(&mut last) != 0 && windows_sys::Win32::System::SystemInformation::GetTickCount().wrapping_sub(last.dwTime) < millis }
 }
+
+fn registry_bytes(path: &str, name: &str) -> Option<Vec<u8>> {
+    let (key, value) = (wide(path), wide(name));
+    let mut data = vec![0u8; 64];
+    let mut size = data.len() as u32;
+    let status = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), RRF_RT_ANY, std::ptr::null_mut(), data.as_mut_ptr().cast(), &mut size)
+    };
+    (status == ERROR_SUCCESS).then(|| {
+        data.truncate(size as usize);
+        data
+    })
+}
+
+/// Couleur de la barre des tâches (0xAARRGGBB) : couleur d'accentuation foncée si Windows l'y applique,
+/// sinon le gris clair ou sombre du thème du système.
+pub fn taskbar_color() -> u32 {
+    let personalize = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    let accented = registry_bytes(personalize, "ColorPrevalence").is_some_and(|v| v.first() == Some(&1));
+    if accented {
+        // palette de 8 teintes RVBA ; la barre utilise la deuxième teinte foncée (rang 5)
+        if let Some(p) = registry_bytes(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent", "AccentPalette") {
+            if let Some(c) = p.get(20..23) {
+                return 0xFF00_0000 | u32::from(c[0]) << 16 | u32::from(c[1]) << 8 | u32::from(c[2]);
+            }
+        }
+    }
+    if light_theme("SystemUsesLightTheme") { 0xFFF3F3F3 } else { 0xFF202020 }
+}

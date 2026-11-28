@@ -119,7 +119,10 @@ impl App {
         } else if r.percent < self.settings.orange_below {
             0xFFF5_8A00
         } else {
-            self.settings.brand_colors.then(|| rgb_of_brand(&r.name, light)).flatten().unwrap_or(t.accent)
+            settings::color_of(self.settings.pref(&r.id).color, light)
+                .map(|c| 0xFF00_0000 | c)
+                .or_else(|| self.settings.brand_colors.then(|| rgb_of_brand(&r.name, light)).flatten())
+                .unwrap_or(t.accent)
         }
     }
 
@@ -144,7 +147,7 @@ impl App {
     pub fn refresh_icons(&mut self) {
         let window = self.window;
         let light = system::light_theme("SystemUsesLightTheme");
-        let shown: Vec<(String, devices_kind::Kind, u8, u32, String)> = self
+        let shown: Vec<(String, devices_kind::Kind, u8, String, u32, String)> = self
             .visible()
             .iter()
             .map(|d| {
@@ -157,10 +160,19 @@ impl App {
                     0xFF4540
                 } else if r.percent < self.settings.orange_below {
                     0xFF9500
-                } else if light {
-                    0x000000
                 } else {
-                    0xFFFFFF
+                    // couleur choisie, sinon celle de la marque sur l'anneau, sinon blanc ou noir
+                    let chosen = settings::color_of(self.settings.pref(&r.id).color, light);
+                    let brand = (self.settings.icon_ring && self.settings.brand_colors)
+                        .then(|| rgb_of_brand(&r.name, light).map(|c| c & 0x00FF_FFFF))
+                        .flatten();
+                    chosen.or(brand).unwrap_or(if light { 0x000000 } else { 0xFFFFFF })
+                };
+                let label = match d.estimate {
+                    Estimate::Left(h) | Estimate::AtLeast(h) | Estimate::Rated(h) if self.settings.icon_time && d.online && !r.charging => {
+                        icon::time_label(h, if t("unit.d") == "j" { 'j' } else { 'd' })
+                    }
+                    _ => r.percent.to_string(),
                 };
                 let mark = if r.estimated { "~" } else { "" };
                 let mut tip = format!("{}\n{mark}{} %\n{}", self.name_of(d), r.percent, self.second_line(d));
@@ -168,7 +180,7 @@ impl App {
                 if d.online && !pointer.is_empty() {
                     tip = format!("{tip}\n{pointer}");
                 }
-                (r.id.clone(), r.kind, r.percent, color, tip)
+                (r.id.clone(), r.kind, r.percent, label, color, tip)
             })
             .collect();
 
@@ -178,7 +190,7 @@ impl App {
                 unsafe { Shell_NotifyIconW(NIM_DELETE, &base_data(window, i)) };
             }
         }
-        for (id, kind, percent, color, tip) in &shown {
+        for (id, kind, percent, label, color, tip) in &shown {
             let index = match self.icons.iter().position(|i| i == id) {
                 Some(i) => i,
                 None => {
@@ -186,11 +198,11 @@ impl App {
                     self.icons.len() - 1
                 }
             };
-            set_icon(window, index, *kind, *percent, *color, tip);
+            set_icon(window, index, icon::create(*kind, *percent, label, self.settings.icon_ring, *color), tip);
         }
         // sans aucun appareil, une icône reste nécessaire pour atteindre les paramètres et quitter
         if shown.is_empty() {
-            set_icon(window, PLACEHOLDER, devices_kind::Kind::Mouse, 0, 0x8A8A8A, t("flyout.empty"));
+            set_icon(window, PLACEHOLDER, icon::create(devices_kind::Kind::Mouse, 0, "0", false, 0x8A8A8A), t("flyout.empty"));
         } else {
             unsafe { Shell_NotifyIconW(NIM_DELETE, &base_data(window, PLACEHOLDER)) };
         }
@@ -227,6 +239,7 @@ impl App {
             }
         }
         self.refresh_icons();
+        self.pin_icons();
         for alert in &alerts {
             self.notify(alert);
         }
@@ -236,6 +249,19 @@ impl App {
             self.saved_estimates = now;
             settings::write_atomic("autonomie.tsv", &self.estimator.serialize());
         }
+    }
+
+    /// Icônes à côté de l'horloge dès leur première apparition (exemplaire installé seulement).
+    fn pin_icons(&mut self) {
+        if system::installed_dir().is_none() || !crate::pin::promote() {
+            return;
+        }
+        // retirées puis remises : Windows relit son réglage
+        for i in 0..self.icons.len() {
+            unsafe { Shell_NotifyIconW(NIM_DELETE, &base_data(self.window, i)) };
+        }
+        unsafe { Shell_NotifyIconW(NIM_DELETE, &base_data(self.window, PLACEHOLDER)) };
+        self.refresh_icons();
     }
 
     fn receive_pointers(&mut self) {
@@ -272,11 +298,11 @@ mod devices_kind {
     pub use crate::devices::Kind;
 }
 
-fn set_icon(window: HWND, index: usize, kind: devices_kind::Kind, percent: u8, color: u32, tip: &str) {
+fn set_icon(window: HWND, index: usize, picture: HICON, tip: &str) {
     let mut data = base_data(window, index);
     data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
     data.uCallbackMessage = WM_TRAY;
-    data.hIcon = icon::create(kind, percent, color);
+    data.hIcon = picture;
     copy_to(&mut data.szTip, tip);
     unsafe {
         if Shell_NotifyIconW(NIM_MODIFY, &data) == 0 {
