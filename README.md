@@ -12,19 +12,84 @@ Téléchargez [BatteryTray-Rust-Setup.exe](https://github.com/zlib2687-art/Batte
 SmartScreen. La somme de contrôle est sur la page de la
 [Release](https://github.com/zlib2687-art/BatteryTray/releases/tag/v0.24.0-rust).
 
-## Ce que fait la version 0.24
+## Ce que vous pouvez faire avec
 
-- **Appareils** : de nombreuses marques à récepteur propriétaire (souris, casques, claviers, manettes, micros), les écouteurs
-  Bluetooth appairés et les sources de batterie standard de Windows. **Seuls le Razer DeathAdder V4 Pro, le Logitech PRO X 2 et
-  le G502 LIGHTSPEED ont été essayés sur du matériel** ; [liste complète](rust/README.md#appareils-pris-en-charge).
-- **20 langues** (traductions rédigées par une IA, à faire relire), dont l'arabe, le persan et l'hébreu de droite à gauche.
-- **Souris Logitech et Razer** : DPI et fréquence d'interrogation, suivis en continu.
-- **Icônes** : en anneau par défaut ; au choix pourcentage ou temps restant ; une couleur par appareil. Elles sont placées
-  d'office à côté de l'horloge, hors du menu « ^ » (réglage de Windows non documenté, jamais modifié après votre choix).
-- **Panneau** : thème automatique (couleur de la barre des tâches), sombre, clair ou transparent.
-- Paramètres, autonomie estimée, notifications, redémarrage automatique.
+- **Voir la batterie d'un coup d'œil** : une icône par appareil à côté de l'horloge, en anneau de charge autour d'un
+  pictogramme. Les icônes se placent d'office hors du menu « ^ » (réglage de Windows non documenté ; si vous les y rangez,
+  elles y restent).
+- **Afficher le temps restant sur l'icône**, ou le pourcentage, à la place de l'anneau.
+- **Donner une couleur à chaque appareil** pour les reconnaître sans lire.
+- **Savoir quand recharger** : autonomie et temps de charge estimés, graphique depuis la dernière charge.
+- **Être prévenu** avant la panne (« batterie faible ») et à la fin de la charge, avec les seuils de votre choix.
+- **Surveiller sa souris en jeu** (Logitech et Razer) : DPI et fréquence d'interrogation en cours, mis à jour quand vous en changez.
+- **Ranger ses appareils** : les renommer, les ordonner, masquer ceux qui ne vous intéressent pas.
+- **Choisir l'apparence** : panneau automatique (couleur de la barre des tâches), sombre, clair ou transparent ; 20 langues
+  (traductions rédigées par une IA, à faire relire), dont l'arabe, le persan et l'hébreu de droite à gauche.
+- **L'oublier** : démarrage avec Windows et redémarrage automatique après un plantage, sans fenêtre.
 
-Détails, limites et compilation : [`rust/`](rust/README.md).
+## Appareils pris en charge
+
+La prise en charge peut varier selon le modèle et son micrologiciel : les protocoles des marques ne sont pas officiels.
+
+### Souris
+
+| Marque | Modèles |
+|--------|---------|
+| Logitech | souris HID++ 2.0 (dont G502 LIGHTSPEED, au pourcentage estimé « ~ » d'après la tension) |
+| Razer | souris répondant à la requête de batterie Razer (dont DeathAdder V4 Pro) |
+| SteelSeries | Aerox 3 / 3 Gen 2 / 5 / 9 Wireless, Prime Wireless, Rival 3 Wireless (Gen 1 et 2), Rival 650, Rival Pro |
+| Glorious | Model O, O-, D, D- Wireless, Model O 2, Model D 2 PRO |
+| ASUS ROG | Chakram / X, Gladius II et III (dont Aimpoint), Harpe Ace / Mini / Extreme / II, Keris (Wireless, Aimpoint, II Ace, II Origin), Pugio II, Spatha X, Strix Carry, Strix Impact II et III Wireless |
+| LAMZU | Maya, Maya M, Maya X / X V2, Atlantis Mini et OG Champion, Thorn / V2, Tachi / Lite, Inca, Orcus, Paro, Mini |
+| G-Wolves | HSK (Pro, Plus, Lite, ACE), HTS, HTX, HTR, HT-S2, HTM Plus, HTXU, Fenrir, VUK, Lycan, WARG |
+| Pulsar | X2 V3, X2 V3 eS et autres modèles sans fil |
+| ATK / VXE | Dragonfly R1, ATK Zero, souris ATK, VXE et VGN « NK » |
+| Keychron | M1, M2, M3, M4, M6, M7 (dont versions mini et 4K), Nape Pro |
+| Rapoo | VT0, VT1, VT2, VT3, VT7, VT9 et variantes |
+| HyperX | Pulsefire Haste 2 Wireless, Core et Mini |
+| Corsair | Sabre V2 Pro, Dark Core RGB Pro SE et autres modèles sans fil |
+| MCHOSE | A5 Pro / Pro Max, G3 V2 et autres |
+| Attack Shark | R3, V3 Pro, V6, X3 Max, X6 / R1, X11 |
+| Autres | AJAZZ, Akko (Dash V9, Air 01), ARDOR GAMING Fury V2, Arbiter Studio Akitsu, AULA (X9 / V9, SC580), Chimera V2, Cherry (MX 3.0S, XTRFY), Cooler Master MM712 / MM731, DARKRIM SHADOW, Darmoshark M3, DAREU, Delux (M800 Pro, M900 Pro), Endgame Gear (OP1w, XM2w), ENDORFY Viro, EWEADN S9 Ultra, Fantech Helios Go XD5, Finalmouse (UltralightX, Starlight X), Hitscan Hyperlight, Incott, Inphic IN10, Kysona, Motospeed X6, MSI (Versa 300, Clutch GM31 / GM41), Niceboy MW400, Ninjutso (Sora V2, Ten), NZXT Lift Elite, Press Play ICARUS V2, Raigor, Redragon, Royal Kludge MG6, Sharkoon SGM50W, Sinowealth, Sprime PM1, VAXEE, WLMouse YING, Wraith W1, ZOWIE (EC-CW, U2, DW), ZYGEN NP-01S V2 |
+
+### Casques, écouteurs et micros
+
+| Marque | Modèles |
+|--------|---------|
+| Logitech | PRO X 2 LIGHTSPEED, G435 et casques HID++ |
+| SteelSeries | Arctis 1, 7, 7+, 9, Pro, Pro Wireless, Nova 3P, 5, 7, Pro, Elite, GameBuds |
+| HyperX | Cloud (II, II Core, III, III S, Core, Alpha, Alpha 2, Flight, Flight S, Stinger Core) Wireless |
+| Razer | BlackShark V2 HyperSpeed, V2 Pro (2020 et 2023), V3, V3 X, V3 Pro, Barracuda Pro |
+| JBL | Quantum 350, 360, 520, 610, 650, 850, 950 |
+| ASTRO | A20, A50 (Gen 3, 4, 5, X) |
+| ASUS ROG | Pelta, Delta II, Cetra Open Wireless |
+| Sony | INZONE H5, H9 II, Buds |
+| Autres | Corsair (casques sans fil), Jabra, Audeze Maxwell / Maxwell 2, Alienware AW920H, AKG N9 Hybrid, ATK N9, Fractal Scape, MCHOSE V9 Pro 2, MOONDROP GM01 Pro, MAONO PD200W, Poly / Plantronics, Turtle Beach Stealth 700 Gen 3, VGN |
+| Bluetooth appairés | AirPods, Beats, Fast Pair, Samsung Galaxy Buds, Nothing / CMF Ear |
+
+### Claviers
+
+| Marque | Modèles |
+|--------|---------|
+| ASUS ROG | Azoth (Extreme, X), Falchion (RX, Low Profile), Strix Scope II 96, Strix Scope RX TKL |
+| MCHOSE | G75, G87, G98, GX87, K87, K99, KX75, UT98, X75, Z75 et variantes |
+| ATK / VGN / VXE | Z87, V75X, S99, V98 Pro, N75 Pro, VXE75, V87 |
+| Autres | AULA, Rongyuan (dont Akko et MonsGeek), SONiX, Royal Kludge, Redragon Horus Pro, NuPhy WH80, Keychron K5 Max, AJAZZ (AK820 Max Plus, AK992), Semico, BEITONG KP20 / KP40D, claviers VIA / PMO Hub (WAVE 75, Aurora 80, PMO P75, PMO 80) |
+
+### Manettes
+
+PlayStation (DualShock 4, DualSense, DualSense Edge), 8BitDo (Ultimate, Ultimate 2 et 2C, Pro 2, Pro 3, SN30 Pro, SF30 Pro),
+GameSir (Nova, Cyclone 2, Cyclone Pro), Flydigi (Vader 5 Pro, Apex 5), Steam Controller, Nintendo Switch Pro.
+
+### Autres sources
+
+- Tout appareil Bluetooth dont Windows connaît le niveau de batterie, ou qui propose le service Batterie Bluetooth LE.
+- Les périphériques HID qui déclarent leur batterie.
+- Facultatif : votre téléphone via « Mobile connecté » de Microsoft, et les casques gérés par `headsetcontrol.exe` posé à côté de l'application.
+
+Les manettes Xbox sur récepteur sans fil ne sont pas lues.
+
+Limites et compilation : [`rust/`](rust/README.md).
 
 ## Ancienne version C#
 
