@@ -5,33 +5,9 @@ Réécriture en Rust de BatteryTray : un exécutable d'environ 1 Mo.
 
 ## Appareils pris en charge
 
-**Essayés sur du matériel**, ces trois seulement :
-
-- Razer DeathAdder V4 Pro (et, sans essai, les souris Razer répondant à la même requête de batterie)
-- Logitech PRO X 2 LIGHTSPEED (046D:0AF7)
-- Logitech G502 LIGHTSPEED (et, sans essai, les appareils HID++ 2.0) : la souris ne donne que sa tension, le pourcentage est
-  **estimé** et affiché avec « ~ »
-
-Les protocoles Razer et Logitech ne sont pas officiels : seules des requêtes de lecture sont envoyées.
-
-Sources standard de Windows, toutes marques, **non essayées** (aucun appareil de ce type sur le PC de développement) :
-service Batterie Bluetooth LE, niveau de batterie connu de Windows (Bluetooth), périphériques HID qui déclarent leur batterie.
-Les manettes sans fil Xbox sur récepteur ne sont pas lues.
-
-Pilotes de marques, portés de l'ancienne version C#, **non essayés** (voir `NOTICE.md`), pour des modèles précis :
-
-- Souris : Glorious, Hitscan, G-Wolves, WLMouse, LAMZU, Pulsar, Kysona, ATK, VXE, Redragon, ASUS ROG, Cooler Master,
-  Keychron, MCHOSE, AULA, Rapoo, DAREU, RAWM, AJAZZ, Akko, Arbiter, Areson, CHERRY, Chimera, DARKRIM, BEITONG, Darmoshark,
-  Endgame Gear, ENDORFY, EWEADN, Fantech, Finalmouse, Machenike, MSI, Niceboy, Ninjutso, Sprime, NZXT, Press Play, Raigor,
-  Scyrox, Sinowealth, VAXEE, Zenith, Zowie et divers modèles génériques
-- Casques et micros : SteelSeries, Corsair, HyperX, Razer (BlackShark, Barracuda Pro), ASTRO, Jabra, JBL Quantum, Alienware,
-  Audeze, Logitech (G, G435), AKG, Fractal, MAONO, MOONDROP, VGN, Poly / Plantronics, Turtle Beach, Sony INZONE, ATK N9
-- Claviers : AULA, MCHOSE, Rongyuan, SONiX, Royal Kludge, NuPhy, Semico, ATK / VGN, VIA / PMO Hub
-- Manettes : PlayStation, 8BitDo, GameSir (récepteur et Bluetooth), Flydigi, Steam Controller, Switch Pro
-- Bluetooth, appareils appairés seulement : AirPods / Beats, Fast Pair, Galaxy Buds, Nothing / CMF Ear
-- Facultatif : Mobile connecté de Microsoft (téléphone), `headsetcontrol.exe` s'il est posé à côté de l'application
-
-Pour les AirPods, Beats et Fast Pair, l'application écoute passivement les annonces Bluetooth ; rien n'est envoyé sur Internet.
+La liste complète est dans le [README principal](../README.md#appareils-pris-en-charge). Seules des requêtes de lecture sont
+envoyées aux appareils (voir `NOTICE.md` pour les sources des protocoles). Pour les AirPods, Beats et Fast Pair,
+l'application écoute passivement les annonces Bluetooth ; rien n'est envoyé sur Internet.
 
 ## Fonctions
 
@@ -52,7 +28,7 @@ Une durée « (annoncée) » vient d'une valeur de départ connue pour le modèl
 
 ## Limites
 
-- Hormis les trois appareils ci-dessus, rien n'est vérifié sur du matériel.
+- La prise en charge peut varier selon le modèle et son micrologiciel : les protocoles des marques ne sont pas officiels.
 - Un appareil qui ne répond pas à une lecture n'a plus de valeur à jour ; le détail gauche / droite / boîtier des écouteurs
   n'est pas affiché. Pas d'historique sur 30 jours.
 - Le suivi du DPI interroge la souris souvent : un effet en jeu n'est pas exclu.
