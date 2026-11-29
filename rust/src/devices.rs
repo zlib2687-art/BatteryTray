@@ -19,6 +19,14 @@ pub enum Kind {
     Other,
 }
 
+/// Types proposés au choix, dans l'ordre des réglages.
+pub const KINDS: [Kind; 6] = [Kind::Mouse, Kind::Headset, Kind::Keyboard, Kind::Gamepad, Kind::Microphone, Kind::Other];
+
+/// Type choisi par l'utilisateur (à partir de 1), sinon celui détecté.
+pub fn chosen_kind(choice: u8, detected: Kind) -> Kind {
+    usize::from(choice).checked_sub(1).and_then(|i| KINDS.get(i).copied()).unwrap_or(detected)
+}
+
 #[derive(Clone, Debug)]
 pub struct Reading {
     pub id: String,
@@ -30,6 +38,8 @@ pub struct Reading {
     pub estimated: bool,
     /// Réglages en cours (souris Logitech et Razer seulement).
     pub pointer: Pointer,
+    /// Produit USB lu ; `None` pour les sources standard de Windows.
+    pub usb: Option<(u16, u16)>,
 }
 
 /// Comment relire les réglages d'une souris sans tout redécouvrir.
@@ -55,11 +65,19 @@ pub struct Reader {
     mice: Vec<Live>,
     /// Sources standard de Windows, relues au plus une fois par minute.
     generic: Option<(Instant, Vec<Reading>)>,
+    /// Produits USB à ne plus interroger.
+    pub blocked: Vec<(u16, u16)>,
 }
 
 impl Reader {
+    /// Lecteur neuf qui n'ouvrira jamais ces produits.
+    pub fn without(blocked: Vec<(u16, u16)>) -> Reader {
+        Reader { blocked, ..Default::default() }
+    }
+
     pub fn read_all(&mut self) -> Vec<Reading> {
-        let all = hid::enumerate(&[RAZER, LOGITECH]);
+        let mut all = hid::enumerate(&[RAZER, LOGITECH]);
+        all.retain(|d| !self.blocked.contains(&(d.vid, d.pid)));
         self.mice.clear();
         let mut out = Vec::new();
         out.extend(pro_x2(&all));
@@ -75,11 +93,11 @@ impl Reader {
             }
         }
         // pilotes de marques (SteelSeries, Corsair, HyperX, PlayStation, casques Razer)
-        crate::generic::merge(&mut out, crate::brands::read_all(&self.logitech_pids));
+        crate::generic::merge(&mut out, crate::brands::read_all(&self.logitech_pids, &self.blocked));
         // toutes marques ensuite : un appareil déjà lu par un module propre à sa marque n'est pas répété
         if self.generic.as_ref().is_none_or(|g| g.0.elapsed() >= Duration::from_secs(60)) {
             let mut found = crate::generic::bluetooth_le();
-            crate::generic::merge(&mut found, crate::generic::hid_standard());
+            crate::generic::merge(&mut found, crate::generic::hid_standard(&self.blocked));
             crate::generic::merge(&mut found, crate::generic::windows_property());
             self.generic = Some((Instant::now(), found));
         }
@@ -165,6 +183,7 @@ impl Reader {
                 charging,
                 estimated,
                 pointer,
+                usb: Some((LOGITECH, info.pid)),
             };
 
             // pourcentage fourni par l'appareil (0x1004 puis 0x1000)
@@ -297,6 +316,7 @@ fn pro_x2(all: &[Info]) -> Option<Reading> {
                 charging,
                 estimated: false,
                 pointer: Pointer::default(),
+                usb: Some((LOGITECH, PRO_X2)),
             });
         }
     }
@@ -345,6 +365,7 @@ fn razer(info: &Info) -> Option<(Reading, Source)> {
             charging,
             estimated: false,
             pointer,
+            usb: Some((RAZER, info.pid)),
         };
         return Some((reading, Source::Razer { info: info.clone(), transaction, extended_rate }));
     }

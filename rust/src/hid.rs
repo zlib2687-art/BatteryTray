@@ -96,13 +96,18 @@ pub struct Battery {
     pub value: u32,
     pub minimum: i32,
     pub maximum: i32,
+    pub usb: (u16, u16),
 }
 
 /// Périphériques HID (hors Razer et Logitech, lus par leurs modules) qui exposent « Battery Strength »
 /// (page 0x06, usage 0x20) ou un état de charge (page « Battery System » 0x85, usages 0x64 et 0x65).
-pub fn batteries() -> Vec<Battery> {
+pub fn batteries(blocked: &[(u16, u16)]) -> Vec<Battery> {
     const SKIPPED: [u16; 2] = [0x1532, 0x046D];
-    enumerate_filtered(|vendor| !SKIPPED.contains(&vendor)).iter().filter_map(|info| unsafe { battery_of(info) }).collect()
+    enumerate_filtered(|vendor| !SKIPPED.contains(&vendor))
+        .iter()
+        .filter(|info| !blocked.contains(&(info.vid, info.pid)))
+        .filter_map(|info| unsafe { battery_of(info) })
+        .collect()
 }
 
 unsafe fn battery_of(info: &Info) -> Option<Battery> {
@@ -143,6 +148,7 @@ unsafe fn battery_of(info: &Info) -> Option<Battery> {
                         product: info.product.clone(),
                         value,
                         minimum: cap.LogicalMin,
+                        usb: (info.vid, info.pid),
                         maximum: cap.LogicalMax,
                     });
                 }

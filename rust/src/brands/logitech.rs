@@ -3,6 +3,8 @@
 //! (références : HID++ 2.0, Solaar, HeadsetControl, g435-battery-percentage MIT). Les appareils déjà lus par le module
 //! principal ne sont jamais interrogés ici.
 
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use super::{interpolate, Context, Dev, Status};
 use crate::devices::Kind;
 use crate::hid::Info;
@@ -363,6 +365,171 @@ pub fn poll_g435(ctx: &mut Context) {
     ctx.add(s, VID, PID);
 }
 
+// ---------------------------------------------------------------- G435 (ancien récepteur 0ACB)
+// Porté de deddroid/logitech-g435-battery (MIT, voir NOTICE.md), docs/PROTOCOL.md et src/device.rs.
+// Particularité : pour joindre le casque, le récepteur doit passer dans un mode qui coupe le son et le micro (environ
+// 1 s). D'où : désactivé tant que l'utilisateur ne l'a pas demandé, et une lecture toutes les 30 minutes au plus.
+// La demande de batterie ne doit jamais être la première d'une séance : le récepteur peut alors ne plus rien répondre
+// jusqu'à ce qu'on le rebranche.
+
+static ACB_ALLOWED: AtomicBool = AtomicBool::new(false);
+
+pub fn allow_g435_acb(allowed: bool) {
+    ACB_ALLOWED.store(allowed, Ordering::Relaxed);
+}
+
+const ACB_REPORT: u8 = 6;
+
+thread_local!(static ACB_LAST: RefCell<Option<(Instant, Duration, Status)>> = const { RefCell::new(None) });
+
+/// Message au pont USB : rapport 6, opération, 03, puis le corps.
+pub fn acb_bridge(operation: u8, body: &[u8]) -> Vec<u8> {
+    let mut r = vec![ACB_REPORT, operation, 0x03];
+    r.extend_from_slice(body);
+    r
+}
+
+/// Commande « PA » précédée de sa longueur sur 16 bits.
+pub fn acb_command(category: u8, sequence: u8, length: u8, payload: &[u8]) -> Vec<u8> {
+    let mut command = vec![0x50, 0x41, category, sequence, length];
+    command.extend_from_slice(payload);
+    let mut body = (command.len() as u16).to_le_bytes().to_vec();
+    body.extend(command);
+    acb_bridge(0x04, &body)
+}
+
+/// Réponse batterie `07 00 06 <rang|80> 00 mV mV`.
+pub fn acb_battery(r: &[u8]) -> Option<u16> {
+    r.windows(7)
+        .find(|w| w[0] == 0x07 && w[1] == 0 && w[2] == 0x06 && w[3] & 0x80 != 0 && w[4] == 0)
+        .map(|w| u16::from_le_bytes([w[5], w[6]]))
+}
+
+/// Réponse `02 00 <commande> <valeur>`.
+pub fn acb_value(r: &[u8], command: u8) -> Option<u8> {
+    r.windows(4).find(|w| w[0] == 0x02 && w[1] == 0 && w[2] == command).map(|w| w[3])
+}
+
+/// Le récepteur répond parfois lui-même une petite valeur sans signification.
+fn plausible(mv: &u16) -> bool {
+    (2500..=4600).contains(mv)
+}
+
+fn acb_send(d: &Dev, message: &[u8]) -> bool {
+    // les touches de volume peuvent s'intercaler : on attend le rapport 6
+    d.query(message, 800, |r| r.len() >= 2 && r[0] == ACB_REPORT).is_some()
+}
+
+/// Séance ouverte : refermée quoi qu'il arrive, sinon le son resterait coupé.
+struct AcbSession<'a> {
+    d: &'a Dev,
+    info: &'a Info,
+}
+
+impl Drop for AcbSession<'_> {
+    fn drop(&mut self) {
+        acb_send(self.d, &acb_bridge(0x08, &[]));
+    }
+}
+
+impl AcbSession<'_> {
+    fn feature(&self) -> Option<Vec<u8>> {
+        crate::hid::feature_read(self.info, ACB_REPORT, self.info.feature_len)
+    }
+
+    fn ask<T>(&self, message: &[u8], parse: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+        if !acb_send(self.d, message) {
+            return None;
+        }
+        let end = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < end {
+            let r = self.feature()?;
+            if r.get(1).is_some_and(|&b| b != 0xFF) {
+                if let Some(value) = parse(&r) {
+                    return Some(value);
+                }
+            }
+            super::pause(30);
+        }
+        None
+    }
+}
+
+enum Acb {
+    Off,
+    Silent,
+    Millivolts(u16),
+}
+
+fn acb_session(d: &Dev, info: &Info) -> Acb {
+    let session = AcbSession { d, info };
+    if !acb_send(d, &acb_bridge(0x01, &[])) {
+        return Acb::Silent;
+    }
+    // vide les anciennes réponses
+    for _ in 0..16 {
+        if session.feature().is_none_or(|r| r.get(1).is_none_or(|&b| b == 0xFF)) {
+            break;
+        }
+    }
+    // toujours cette question avant la batterie (voir plus haut)
+    match session.ask(&acb_command(0x0E, 1, 1, &[0xE3]), |r| acb_value(r, 0xE3)) {
+        Some(0) => return Acb::Off,
+        Some(_) => {}
+        None => return Acb::Silent,
+    }
+    let battery = |sequence| session.ask(&acb_command(0x06, sequence, 1, &[0x00, 0x31]), acb_battery);
+    match battery(2) {
+        Some(mv) if plausible(&mv) => return Acb::Millivolts(mv),
+        None => return Acb::Silent,
+        Some(_) => {}
+    }
+    // « mode distant » 1 : la question va jusqu'au casque
+    session.ask(&acb_command(0x0E, 3, 2, &[0xE1, 0x01]), |_| Some(()));
+    battery(4).filter(plausible).map_or(Acb::Silent, Acb::Millivolts)
+}
+
+pub fn poll_g435_acb(ctx: &mut Context) {
+    const PID: u16 = 0x0ACB;
+    if !ACB_ALLOWED.load(Ordering::Relaxed) {
+        ACB_LAST.set(None);
+        return;
+    }
+    if ctx.is_claimed(VID, PID) {
+        return;
+    }
+    let fits = |c: &Info| c.usage_page == 0xFFC0 && c.output_len >= 64 && c.feature_len == 64;
+    let Some(&i) = ctx.find(VID, PID, fits).first() else {
+        ACB_LAST.set(None);
+        return;
+    };
+    let recent = ACB_LAST.with_borrow(|l| l.as_ref().filter(|l| l.0.elapsed() < l.1).map(|l| l.2.clone()));
+    if let Some(status) = recent {
+        ctx.add(status, VID, PID);
+        return;
+    }
+    let info = &ctx.colls[i];
+    let Some(d) = Dev::open(info) else { return };
+    let mut s = Status::new("g435:0ACB", "Logitech G435", Kind::Headset);
+    // casque éteint : aucun son à couper, on revient plus tôt
+    let wait = match acb_session(&d, info) {
+        Acb::Millivolts(mv) => {
+            s.percent = Some(g435_percent(i64::from(mv)));
+            30
+        }
+        Acb::Off => {
+            s.connected = false;
+            5
+        }
+        Acb::Silent => {
+            s.connected = false;
+            30
+        }
+    };
+    ACB_LAST.set(Some((Instant::now(), Duration::from_secs(wait * 60), s.clone())));
+    ctx.add(s, VID, PID);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,6 +553,19 @@ mod tests {
         let long = r"\\?\hid#vid_046d&pid_c539&mi_02&col02#8&abc&0&0001#{guid}";
         assert_eq!(physical_key(short), physical_key(long));
         assert_eq!(physical_key("autre"), "");
+    }
+
+    #[test]
+    fn g435_old_receiver() {
+        assert_eq!(acb_bridge(0x01, &[]), [6, 1, 3]);
+        assert_eq!(acb_command(0x0E, 1, 1, &[0xE3]), [6, 4, 3, 6, 0, 0x50, 0x41, 0x0E, 1, 1, 0xE3]);
+        // réponses relevées sur un récepteur 046d:0acb (docs/PROTOCOL.md du projet d'origine)
+        let hex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
+        assert_eq!(acb_battery(&hex("06504901c875480d00070006820032100000ffffff")), Some(4146));
+        assert_eq!(acb_battery(&hex("06504901c0d64300000700068200d2000000ffff")), Some(210));
+        assert!(!plausible(&210));
+        assert_eq!(acb_value(&hex("0650490ec2000000000200e301ffff"), 0xE3), Some(1));
+        assert!(!ACB_ALLOWED.load(Ordering::Relaxed));
     }
 
     #[test]

@@ -7,10 +7,10 @@ Aucun accès à Internet, aucune télémétrie, aucun droit administrateur.
 
 ## Installation
 
-Téléchargez [BatteryTray-Rust-Setup.exe](https://github.com/zlib2687-art/BatteryTray/releases/download/v0.24.0-rust/BatteryTray-Rust-Setup.exe)
+Téléchargez [BatteryTray-Rust-Setup.exe](https://github.com/zlib2687-art/BatteryTray/releases/download/v0.27.0-rust/BatteryTray-Rust-Setup.exe)
 (environ 1 Mo) et lancez-le. Ni Rust ni .NET à installer. Le fichier n'est pas signé : Windows peut afficher un avertissement
 SmartScreen. La somme de contrôle est sur la page de la
-[Release](https://github.com/zlib2687-art/BatteryTray/releases/tag/v0.24.0-rust).
+[Release](https://github.com/zlib2687-art/BatteryTray/releases/tag/v0.27.0-rust).
 
 ## Ce que vous pouvez faire avec
 
@@ -22,9 +22,10 @@ SmartScreen. La somme de contrôle est sur la page de la
 - **Savoir quand recharger** : autonomie et temps de charge estimés, graphique depuis la dernière charge.
 - **Être prévenu** avant la panne (« batterie faible ») et à la fin de la charge, avec les seuils de votre choix.
 - **Surveiller sa souris en jeu** (Logitech et Razer) : DPI et fréquence d'interrogation en cours, mis à jour quand vous en changez.
-- **Ranger ses appareils** : les renommer, les ordonner, masquer ceux qui ne vous intéressent pas.
+- **Ranger ses appareils** : les renommer, les ordonner, choisir leur pictogramme, masquer ceux qui ne vous intéressent pas.
+- **Ne plus interroger un appareil** que la lecture dérange (casque qui se coupe, clavier qui s’éteint).
 - **Choisir l'apparence** : panneau automatique (couleur de la barre des tâches), sombre, clair ou transparent ; 20 langues
-  (traductions rédigées par une IA, à faire relire), dont l'arabe, le persan et l'hébreu de droite à gauche.
+  (traductions rédigées par une IA, à faire relire), dont l'arabe, le persan et l'hébreu de droite à gauche ; icônes en blanc et infobulle désactivable au choix.
 - **L'oublier** : démarrage avec Windows et redémarrage automatique après un plantage, sans fenêtre.
 
 ## Appareils pris en charge
@@ -56,7 +57,7 @@ La prise en charge peut varier selon le modèle et son micrologiciel : les proto
 
 | Marque | Modèles |
 |--------|---------|
-| Logitech | PRO X 2 LIGHTSPEED, G435 et casques HID++ |
+| Logitech | PRO X 2 LIGHTSPEED, G435 et casques HID++. G435 sur l'ancien récepteur (046D:0ACB) : à activer dans les paramètres, chaque lecture coupe le son et le micro environ 1 s ; non essayé sur du matériel |
 | SteelSeries | Arctis 1, 7, 7+, 9, Pro, Pro Wireless, Nova 3P, 5, 7, Pro, Elite, GameBuds |
 | HyperX | Cloud (II, II Core, III, III S, Core, Alpha, Alpha 2, Flight, Flight S, Stinger Core) Wireless |
 | Razer | BlackShark V2 HyperSpeed, V2 Pro (2020 et 2023), V3, V3 X, V3 Pro, Barracuda Pro |
@@ -80,6 +81,9 @@ La prise en charge peut varier selon le modèle et son micrologiciel : les proto
 
 PlayStation (DualShock 4, DualSense, DualSense Edge), 8BitDo (Ultimate, Ultimate 2 et 2C, Pro 2, Pro 3, SN30 Pro, SF30 Pro),
 GameSir (Nova, Cyclone 2, Cyclone Pro), Flydigi (Vader 5 Pro, Apex 5), Steam Controller, Nintendo Switch Pro.
+
+Manettes PlayStation en Bluetooth : rien n'est envoyé à la manette, pour ne pas couper ses commandes en jeu. Le niveau
+n'apparaît qu'en USB, ou si un jeu ou Steam a déjà activé les rapports complets.
 
 ### Autres sources
 

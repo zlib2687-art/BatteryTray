@@ -41,11 +41,13 @@ pub struct Status {
     pub charging: bool,
     /// Faux : éteint ou hors de portée, aucune valeur n'est affichée.
     pub connected: bool,
+    /// Produit USB lu, pour pouvoir ne plus l'interroger.
+    pub usb: Option<(u16, u16)>,
 }
 
 impl Status {
     pub fn new(key: impl Into<String>, name: impl Into<String>, kind: Kind) -> Status {
-        Status { key: key.into(), name: name.into(), kind, percent: None, charging: false, connected: true }
+        Status { key: key.into(), name: name.into(), kind, percent: None, charging: false, connected: true, usb: None }
     }
 }
 
@@ -69,7 +71,8 @@ impl Context {
         self.claimed.push((vid, pid));
     }
 
-    pub fn add(&mut self, status: Status, vid: u16, pid: u16) {
+    pub fn add(&mut self, mut status: Status, vid: u16, pid: u16) {
+        status.usb = Some((vid, pid));
         self.out.push(status);
         self.claim(vid, pid);
     }
@@ -200,7 +203,7 @@ fn to_readings(statuses: Vec<Status>) -> Vec<Reading> {
             id = format!("{base}#{n}");
             n += 1;
         }
-        readings.push(Reading { id, name, kind: s.kind, percent, charging: s.charging, estimated: false, pointer: Default::default() });
+        readings.push(Reading { id, name, kind: s.kind, percent, charging: s.charging, estimated: false, pointer: Default::default(), usb: s.usb });
     }
     readings
 }
@@ -215,16 +218,21 @@ fn protect(ctx: &mut Context, logitech_read: &[u16]) {
     }
 }
 
+pub use logitech::allow_g435_acb;
+
 /// `logitech_read` : produits Logitech déjà lus par le module principal, à ne jamais interroger ici.
-pub fn read_all(logitech_read: &[u16]) -> Vec<Reading> {
+/// `blocked` : produits que l'utilisateur a demandé de ne plus interroger.
+pub fn read_all(logitech_read: &[u16], blocked: &[(u16, u16)]) -> Vec<Reading> {
     // chaque pilote ne parle qu'aux identifiants exacts qu'il connaît
-    let colls = hid::enumerate_all();
+    let mut colls = hid::enumerate_all();
+    // retirés avant les pilotes : aucun ne peut les ouvrir
+    colls.retain(|c| !blocked.contains(&(c.vid, c.pid)));
     if colls.is_empty() {
         return Vec::new();
     }
     let mut ctx = Context::new(colls);
     protect(&mut ctx, logitech_read);
-    let drivers: [fn(&mut Context); 39] = [
+    let drivers: [fn(&mut Context); 40] = [
         mice::poll_glorious,
         steelseries::poll,
         steelseries::poll_elite,
@@ -242,6 +250,7 @@ pub fn read_all(logitech_read: &[u16]) -> Vec<Reading> {
         headsets::poll_audeze,
         rog::poll,
         logitech::poll_g435,
+        logitech::poll_g435_acb,
         logitech::poll,
         keychron::poll,
         compx::poll_atk,

@@ -58,7 +58,7 @@ fn stable_id(prefix: &str, text: &str) -> String {
 
 fn reading(id: String, name: &str, percent: u8) -> Option<Reading> {
     let name = clean_name(name);
-    (percent <= 100 && !name.is_empty()).then(|| Reading { id, kind: guess_kind(&name), name, percent, charging: false, estimated: false, pointer: Default::default() })
+    (percent <= 100 && !name.is_empty()).then(|| Reading { id, kind: guess_kind(&name), name, percent, charging: false, estimated: false, pointer: Default::default(), usb: None })
 }
 
 /// Deux noms désignent-ils le même appareil ? (« Razer DeathAdder » et « DeathAdder V4 » vus par deux sources)
@@ -234,10 +234,13 @@ pub fn scaled(value: u32, minimum: i32, maximum: i32) -> Option<u8> {
 }
 
 /// Périphériques HID qui déclarent leur batterie (page « Battery System » ou « Battery Strength »).
-pub fn hid_standard() -> Vec<Reading> {
-    hid::batteries()
+pub fn hid_standard(blocked: &[(u16, u16)]) -> Vec<Reading> {
+    hid::batteries(blocked)
         .into_iter()
-        .filter_map(|b| reading(stable_id("hid", &b.path), &b.product, scaled(b.value, b.minimum, b.maximum)?))
+        .filter_map(|b| {
+            let r = reading(stable_id("hid", &b.path), &b.product, scaled(b.value, b.minimum, b.maximum)?)?;
+            Some(Reading { usb: Some(b.usb), ..r })
+        })
         .collect()
 }
 

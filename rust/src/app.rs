@@ -38,6 +38,15 @@ static PENDING: Mutex<Option<Vec<Reading>>> = Mutex::new(None);
 static POINTERS: Mutex<Vec<(String, Pointer)>> = Mutex::new(Vec::new());
 /// Intervalle entre deux lectures, en secondes.
 static INTERVAL: AtomicU64 = AtomicU64::new(120);
+/// Produits USB à ne plus interroger.
+static BLOCKED: Mutex<Vec<(u16, u16)>> = Mutex::new(Vec::new());
+
+fn publish_blocked(settings: &Settings) {
+    crate::brands::allow_g435_acb(settings.g435_acb);
+    if let Ok(mut blocked) = BLOCKED.lock() {
+        *blocked = settings.blocked();
+    }
+}
 
 pub struct App {
     pub window: HWND,
@@ -96,9 +105,21 @@ fn rgb_of_brand(name: &str, light: bool) -> Option<u32> {
 impl App {
     /// Appareils affichés (non masqués), dans l'ordre choisi.
     pub fn visible(&self) -> Vec<&Device> {
-        let mut list: Vec<&Device> = self.state.devices.iter().filter(|d| !self.settings.pref(&d.reading.id).hidden).collect();
+        let mut list: Vec<&Device> = self
+            .state
+            .devices
+            .iter()
+            .filter(|d| {
+                let pref = self.settings.pref(&d.reading.id);
+                !pref.hidden && pref.skip.is_none()
+            })
+            .collect();
         list.sort_by_key(|d| self.settings.devices.iter().position(|p| p.id == d.reading.id).unwrap_or(usize::MAX));
         list
+    }
+
+    pub fn kind_of(&self, d: &Device) -> devices_kind::Kind {
+        crate::devices::chosen_kind(self.settings.pref(&d.reading.id).icon, d.reading.kind)
     }
 
     pub fn name_of(&self, d: &Device) -> String {
@@ -166,7 +187,8 @@ impl App {
                     let brand = (self.settings.icon_ring && self.settings.brand_colors)
                         .then(|| rgb_of_brand(&r.name, light).map(|c| c & 0x00FF_FFFF))
                         .flatten();
-                    chosen.or(brand).unwrap_or(if light { 0x000000 } else { 0xFFFFFF })
+                    let normal = chosen.or(brand).unwrap_or(if light { 0x000000 } else { 0xFFFFFF });
+                    if self.settings.icon_white { 0xFFFFFF } else { normal }
                 };
                 let label = match d.estimate {
                     Estimate::Left(h) | Estimate::AtLeast(h) | Estimate::Rated(h) if self.settings.icon_time && d.online && !r.charging => {
@@ -180,7 +202,10 @@ impl App {
                 if d.online && !pointer.is_empty() {
                     tip = format!("{tip}\n{pointer}");
                 }
-                (r.id.clone(), r.kind, r.percent, label, color, tip)
+                if !self.settings.tooltip {
+                    tip.clear();
+                }
+                (r.id.clone(), self.kind_of(d), r.percent, label, color, tip)
             })
             .collect();
 
@@ -289,6 +314,7 @@ impl App {
             system::set_startup(if startup { exe.as_ref() } else { None });
         }
         INTERVAL.store(u64::from(self.settings.poll_minutes) * 60, Ordering::Relaxed);
+        publish_blocked(&self.settings);
         self.refresh_icons();
         self.read_now();
     }
@@ -343,6 +369,7 @@ pub fn run() {
 
         let settings = Settings::parse(&settings::read("reglages.tsv"));
         INTERVAL.store(u64::from(settings.poll_minutes) * 60, Ordering::Relaxed);
+        publish_blocked(&settings);
         i18n::set(&settings.language);
         let (wake, woken) = mpsc::channel::<()>();
         let target = window as isize;
@@ -377,6 +404,12 @@ fn read_loop(window: isize, woken: mpsc::Receiver<()>) {
     let mut reader = Reader::default();
     let mut known: Vec<String> = Vec::new();
     loop {
+        let blocked = BLOCKED.lock().map(|b| b.clone()).unwrap_or_default();
+        if blocked != reader.blocked {
+            // nouvelle liste : les sources standard sont relues, et l'appareil retiré n'est plus attendu
+            reader = Reader::without(blocked);
+            known.clear();
+        }
         let readings = reader.read_all();
         // un appareil Logitech déjà vu qui ne répond pas dort : réessai rapproché
         let asleep = known.iter().any(|id| id.starts_with("logi-") && !readings.iter().any(|r| &r.id == id));

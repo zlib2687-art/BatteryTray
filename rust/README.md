@@ -12,6 +12,13 @@ l'application écoute passivement les annonces Bluetooth ; rien n'est envoyé su
 ## Fonctions
 
 - Une icône par appareil (pictogramme et pourcentage), infobulle
+- « Ne plus interroger » (paramètres, page Appareils) : l'application n'ouvre plus du tout le périphérique, utile quand la
+  lecture coupe un casque ou dérange un clavier
+- Manettes PlayStation en Bluetooth : rien n'est envoyé à la manette, pour ne pas couper ses commandes en jeu ; le niveau
+  n'apparaît qu'en USB, ou si un jeu ou Steam a déjà activé les rapports complets
+- Au choix : pictogramme de chaque appareil, icônes en blanc, infobulle désactivée
+- Logitech G435 sur son ancien récepteur (046D:0ACB) : **désactivé par défaut** (paramètres, page Général), car chaque
+  lecture coupe le son et le micro environ 1 s ; une lecture toutes les 30 minutes au plus. Non essayé sur du matériel
 - Icône en anneau par défaut ; au choix : pictogramme et pourcentage ou temps restant (anneau désactivé) ; couleur par appareil
 - Souris Logitech et Razer : DPI et fréquence d'interrogation en cours (panneau et infobulle), suivis en continu : relecture
   toutes les 0,4 s environ tant que le clavier ou la souris servent, aucune après 15 s d'inactivité
