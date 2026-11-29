@@ -84,7 +84,8 @@ impl State {
                 d.full_notified = false;
             }
         }
-        self.devices.retain(|d| d.online || at.saturating_sub(d.seen) < KEEP_SECONDS);
+        // un appareil qu'on n'interroge plus reste connu, sinon on ne pourrait plus le réactiver
+        self.devices.retain(|d| d.online || at.saturating_sub(d.seen) < KEEP_SECONDS || settings.pref(&d.reading.id).skip.is_some());
         alerts
     }
 
@@ -144,6 +145,7 @@ fn parse_line(line: &str) -> Option<Device> {
         charging: false,
         estimated: f[4] == "1",
         pointer: Default::default(),
+        usb: None,
     };
     Some(Device { reading, seen: f[5].parse().ok()?, online: false, estimate: Estimate::None, low_notified: f[6] == "1", full_notified: f[7] == "1" })
 }
@@ -153,7 +155,7 @@ mod tests {
     use super::*;
 
     fn reading(percent: u8, charging: bool) -> Reading {
-        Reading { id: "a".into(), name: "A".into(), kind: Kind::Mouse, percent, charging, estimated: false, pointer: Default::default() }
+        Reading { id: "a".into(), name: "A".into(), kind: Kind::Mouse, percent, charging, estimated: false, pointer: Default::default(), usb: None }
     }
 
     #[test]
@@ -182,6 +184,16 @@ mod tests {
         assert!(!s.devices[0].online);
         s.apply(vec![], KEEP_SECONDS + 1, &Settings::default());
         assert!(s.devices.is_empty());
+    }
+
+    #[test]
+    fn skipped_devices_are_never_forgotten() {
+        let mut s = State::default();
+        let mut settings = Settings::default();
+        s.apply(vec![reading(50, false)], 0, &settings);
+        settings.devices.push(crate::settings::Pref { id: "a".into(), skip: Some((1, 2)), ..Default::default() });
+        s.apply(vec![], KEEP_SECONDS + 1, &settings);
+        assert!(s.devices.len() == 1 && !s.devices[0].online);
     }
 
     #[test]

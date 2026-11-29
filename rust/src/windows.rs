@@ -77,7 +77,7 @@ fn build_model(app: &App, expanded: Option<&str>) -> Model {
         .map(|d| Row {
             id: d.reading.id.clone(),
             name: app.name_of(d),
-            kind: d.reading.kind,
+            kind: app.kind_of(d),
             percent: d.reading.percent,
             estimated: d.reading.estimated,
             offline: !d.online,
@@ -311,7 +311,7 @@ pub fn open_settings() {
         return;
     }
     let Some(draft) = app::with(|a| {
-        let known = a.state.devices.iter().map(|d| Known { id: d.reading.id.clone(), name: d.reading.name.clone(), kind: d.reading.kind }).collect();
+        let known = a.state.devices.iter().map(|d| Known { id: d.reading.id.clone(), name: d.reading.name.clone(), kind: d.reading.kind, usb: d.reading.usb }).collect();
         let mut settings = a.settings.clone();
         settings.remember(a.state.devices.iter().map(|d| d.reading.id.as_str()));
         Draft { settings, startup: system::startup_enabled(), known, page: 0, selected: 0, editing: false, list: None, themes: false }
@@ -503,6 +503,7 @@ pub fn previews(folder: &str) {
             })
             .collect();
         let model = Model { rows, light, back: None, style: Style::Solid, expanded: Some(("a".into(), chart(samples.clone()))) };
+        gfx::render_png(&format!("{folder}\\flyout-{suffix}.png"), flyout::WIDTH, flyout::height(&model), 2.0, |c| flyout::draw(c, &model, None));
         // aperçu avec une barre des tâches colorée
         let accent = Model { rows: Vec::new(), light: false, back: Some(0xFF1F3A68), style: Style::Solid, expanded: None };
         let accent = Model { rows: model.rows.iter().map(|r| Row { id: r.id.clone(), name: r.name.clone(), line: r.line.clone(), extra: r.extra.clone(), ..*r }).collect(), ..accent };
@@ -524,7 +525,7 @@ pub fn previews(folder: &str) {
         let mut settings = Settings::default();
         settings.devices = names.iter().map(|n| Pref { id: n.0.into(), ..Default::default() }).collect();
         for page in 0..4 {
-            let known = names.iter().map(|n| Known { id: n.0.into(), name: n.1.into(), kind: n.2 }).collect();
+            let known = names.iter().map(|n| Known { id: n.0.into(), name: n.1.into(), kind: n.2, usb: Some((0x1532, 0x00BF)) }).collect();
             let draft = Draft { settings: settings.clone(), startup: true, known, page, selected: 0, editing: false, list: None, themes: false };
             gfx::render_png(&format!("{folder}\\parametres-{page}-{suffix}.png"), panel::WIDTH, panel::HEIGHT, 1.0, |c| {
                 c.mirrored(panel::WIDTH);

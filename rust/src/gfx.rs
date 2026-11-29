@@ -43,13 +43,13 @@ pub struct Theme {
 pub fn theme(light: bool) -> Theme {
     if light {
         Theme {
-            back: 0xFFF3F3F3, nav: 0xFFEAEAEA, card: 0xFFFFFFFF, hover: 0xFFF7F9FC, border: 0x22000000, text: 0xFF1C1C1C,
-            sub: 0xFF606060, accent: 0xFF005FB8, on_accent: 0xFFFFFFFF, green: 0xFF0F7B0F, dim: 0xFF7D7D7D,
+            back: 0xFFF4F5F8, nav: 0xFFEBEDF2, card: 0xFFFFFFFF, hover: 0xFFEEF2F9, border: 0x12000000, text: 0xFF171A21,
+            sub: 0xFF5B6270, accent: 0xFF2563EB, on_accent: 0xFFFFFFFF, green: 0xFF12874A, dim: 0xFF858B96,
         }
     } else {
         Theme {
-            back: 0xFF202020, nav: 0xFF1A1A1A, card: 0xFF2D2D2D, hover: 0xFF383838, border: 0x2EFFFFFF, text: 0xFFFFFFFF,
-            sub: 0xFFBEBEBE, accent: 0xFF60CDFF, on_accent: 0xFF000000, green: 0xFF4CD964, dim: 0xFF7D7D7D,
+            back: 0xFF16181D, nav: 0xFF111317, card: 0xFF20232A, hover: 0xFF2A2E37, border: 0x14FFFFFF, text: 0xFFF5F7FA,
+            sub: 0xFFA3AAB8, accent: 0xFF5B9DFF, on_accent: 0xFFFFFFFF, green: 0xFF3DDC84, dim: 0xFF737A87,
         }
     }
 }
@@ -234,6 +234,31 @@ impl Canvas {
         self.with_pen(color, width, |pen| unsafe {
             GdipDrawArc(self.g, pen, r.x, r.y, r.w, r.h, start, sweep);
         });
+    }
+
+    /// Arc épais à bouts ronds (jauge).
+    pub fn gauge(&self, r: Rect, start: f32, sweep: f32, color: u32, width: f32) {
+        let r = self.flip(r);
+        self.with_pen(color, width, |pen| unsafe {
+            GdipSetPenLineCap197819(pen, LineCapRound, LineCapRound, DashCapRound);
+            GdipDrawArc(self.g, pen, r.x, r.y, r.w, r.h, start, sweep);
+        });
+    }
+
+    /// Surface pleine sous une courbe, jusqu'à la ligne `base`.
+    pub fn area(&self, points: &[(f32, f32)], base: f32, color: u32) {
+        let (Some(first), Some(last)) = (points.first(), points.last()) else { return };
+        let outline: Vec<PointF> = std::iter::once((first.0, base))
+            .chain(points.iter().copied())
+            .chain([(last.0, base)])
+            .map(|(x, y)| PointF { X: self.flip_x(x), Y: y })
+            .collect();
+        unsafe {
+            let mut brush = null_mut();
+            GdipCreateSolidFill(color, &mut brush);
+            GdipFillPolygon(self.g, brush.cast(), outline.as_ptr(), outline.len() as i32, FillModeAlternate);
+            GdipDeleteBrush(brush.cast());
+        }
     }
 
     fn text_with(&self, family: &str, r: Rect, text: &str, size: f32, color: u32, align: Align) {

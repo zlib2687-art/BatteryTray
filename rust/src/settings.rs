@@ -27,6 +27,10 @@ pub struct Pref {
     pub rated: u32,
     /// 0 = automatique, sinon rang dans `COLORS` à partir de 1.
     pub color: u8,
+    /// Produit USB à ne plus interroger.
+    pub skip: Option<(u16, u16)>,
+    /// Pictogramme : 0 = automatique, sinon rang dans `devices::KINDS` à partir de 1.
+    pub icon: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +50,11 @@ pub struct Settings {
     pub icon_ring: bool,
     /// Thème du panneau, rang dans `THEMES`.
     pub theme: u8,
+    /// Icônes de la barre en blanc (les couleurs d'alerte et de charge restent).
+    pub icon_white: bool,
+    pub tooltip: bool,
+    /// Casque G435 sur son ancien récepteur : chaque lecture coupe le son, donc sur demande seulement.
+    pub g435_acb: bool,
     /// Dans l'ordre d'affichage.
     pub devices: Vec<Pref>,
 }
@@ -65,6 +74,9 @@ impl Default for Settings {
             icon_time: false,
             icon_ring: true,
             theme: 0,
+            icon_white: false,
+            tooltip: true,
+            g435_acb: false,
             devices: Vec::new(),
         }
     }
@@ -73,6 +85,11 @@ impl Default for Settings {
 impl Settings {
     pub fn pref(&self, id: &str) -> Pref {
         self.devices.iter().find(|d| d.id == id).cloned().unwrap_or_else(|| Pref { id: id.into(), ..Default::default() })
+    }
+
+    /// Produits USB que l'utilisateur ne veut plus voir interrogés.
+    pub fn blocked(&self) -> Vec<(u16, u16)> {
+        self.devices.iter().filter_map(|d| d.skip).collect()
     }
 
     /// Ajoute les appareils nouveaux à la fin de l'ordre. Vrai si la liste a changé.
@@ -102,6 +119,7 @@ impl Settings {
             d.low = d.low.min(99);
             d.rated = d.rated.min(9999);
             d.color = d.color.min(COLORS.len() as u8);
+            d.icon = d.icon.min(crate::devices::KINDS.len() as u8);
             d.name = d.name.chars().filter(|c| !c.is_control()).take(40).collect();
         }
     }
@@ -120,9 +138,18 @@ impl Settings {
         );
         text += &format!("lang\t{}\n", self.language);
         text += &format!("icon_time\t{}\nring\t{}\npanel_theme\t{}\n", self.icon_time as u8, self.icon_ring as u8, self.theme);
+        text += &format!("icon_white\t{}\ntooltip\t{}\ng435_acb\t{}\n", self.icon_white as u8, self.tooltip as u8, self.g435_acb as u8);
         for d in &self.devices {
             let name: String = d.name.chars().filter(|c| !c.is_control()).collect();
             text += &format!("device\t{}\t{}\t{}\t{}\t{}\t{}\n", d.id, d.hidden as u8, name, d.low, d.rated, d.color);
+        }
+        for d in &self.devices {
+            if let Some((vid, pid)) = d.skip {
+                text += &format!("skip\t{}\t{vid:04X}\t{pid:04X}\n", d.id);
+            }
+            if d.icon > 0 {
+                text += &format!("picto\t{}\t{}\n", d.id, d.icon);
+            }
         }
         text
     }
@@ -139,7 +166,23 @@ impl Settings {
                     low: f[4].parse().unwrap_or(0),
                     rated: f[5].parse().unwrap_or(0),
                     color: f.get(6).and_then(|v| v.parse().ok()).unwrap_or(0),
+                    skip: None,
+                    icon: 0,
                 });
+                continue;
+            }
+            // écrit après les lignes « device » ; ignoré par les versions précédentes
+            if f.len() == 4 && f[0] == "skip" {
+                let hex = |v: &str| u16::from_str_radix(v, 16).ok();
+                if let (Some(vid), Some(pid), Some(d)) = (hex(f[2]), hex(f[3]), s.devices.iter_mut().find(|d| d.id == f[1])) {
+                    d.skip = Some((vid, pid));
+                }
+                continue;
+            }
+            if f.len() == 3 && f[0] == "picto" {
+                if let Some(d) = s.devices.iter_mut().find(|d| d.id == f[1]) {
+                    d.icon = f[2].parse().unwrap_or(0);
+                }
                 continue;
             }
             let Some((key, value)) = line.split_once('\t') else { continue };
@@ -160,6 +203,9 @@ impl Settings {
                 "low" => s.low_threshold = small,
                 "icon_time" => s.icon_time = n == 1,
                 "ring" => s.icon_ring = n == 1,
+                "icon_white" => s.icon_white = n == 1,
+                "tooltip" => s.tooltip = n == 1,
+                "g435_acb" => s.g435_acb = n == 1,
                 "panel_theme" => s.theme = small,
                 // versions 0.20 et 0.21 : sombre et clair gardés, transparent renuméroté, le reste redevient automatique
                 "theme" => s.theme = match n { 1 | 2 => small, 6 => 3, _ => 0 },
@@ -191,8 +237,10 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut s = Settings { scale: 125, brand_colors: false, language: "ar-TN".into(), icon_ring: true, theme: 3, ..Default::default() };
-        s.devices.push(Pref { id: "a".into(), hidden: true, name: "Ma souris".into(), low: 30, rated: 80, color: 3 });
+        s.devices.push(Pref { id: "a".into(), hidden: true, name: "Ma souris".into(), low: 30, rated: 80, color: 3, skip: Some((0x1532, 0x00BF)), icon: 3 });
+        (s.icon_white, s.tooltip, s.g435_acb) = (true, false, true);
         assert_eq!(Settings::parse(&s.serialize()), s);
+        assert_eq!(s.blocked(), [(0x1532, 0x00BF)]);
         let old = |n: u32| Settings::parse(&format!("theme\t{n}")).theme;
         assert_eq!([old(1), old(2), old(3), old(4), old(5), old(6)], [1, 2, 0, 0, 0, 3]);
         assert_eq!(Settings::parse("panel_theme\t200").theme, 3);
@@ -205,6 +253,10 @@ mod tests {
 
     #[test]
     fn absurd_values_are_repaired() {
+        // réglages absents : infobulle active, G435 et blanc coupés ; pictogramme hors liste ramené
+        let d = Settings::parse("device\ta\t0\t\t0\t0\npicto\ta\t200");
+        assert!(d.tooltip && !d.g435_acb && !d.icon_white);
+        assert_eq!(d.devices[0].icon, 6);
         let s = Settings::parse("poll\t100000\norange\t0\nred\t90\nlow\t0\nn'importe quoi");
         assert_eq!((s.poll_minutes, s.orange_below, s.red_below, s.low_threshold), (60, 2, 1, 1));
     }

@@ -66,7 +66,7 @@ pub(super) fn path_hash(path: &str) -> u32 {
 pub fn poll(ctx: &mut Context) {
     for i in 0..ctx.colls.len() {
         let c = &ctx.colls[i];
-        let (pid, bluetooth, feature_len) = (c.pid, c.input_len > 64, c.feature_len);
+        let (pid, bluetooth) = (c.pid, c.input_len > 64);
         if c.vid != VID || !(is_ds4(pid) || pid == 0x0CE6 || pid == 0x0DF2) || c.usage_page != 0x01 || c.usage != 0x05 {
             continue;
         }
@@ -75,10 +75,9 @@ pub fn poll(ctx: &mut Context) {
         }
         let key = format!("ps:{pid:04X}:{}", path_hash(&c.path_text));
         let Some(d) = Dev::open(c) else { continue };
-        if bluetooth {
-            // lire le rapport de calibration (05) passe la manette en rapports complets, comme le font les jeux
-            crate::hid::feature_read(c, 0x05, feature_len);
-        }
+        // En Bluetooth, on n'envoie rien : demander le rapport de calibration (05) passerait la manette en rapports
+        // complets, et les jeux qui lisent le rapport simple ne recevraient plus rien. Le niveau n'apparaît donc
+        // que si un jeu ou Steam a déjà activé ce mode.
         let end = Instant::now() + Duration::from_millis(500);
         while Instant::now() < end {
             let Some(r) = d.read(100) else { continue };

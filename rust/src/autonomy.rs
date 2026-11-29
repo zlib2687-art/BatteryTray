@@ -342,7 +342,7 @@ mod tests {
     use crate::devices::Kind;
 
     fn reading(percent: u8, charging: bool) -> Reading {
-        Reading { id: "a".into(), name: "A".into(), kind: Kind::Mouse, percent, charging, estimated: false, pointer: Default::default() }
+        Reading { id: "a".into(), name: "A".into(), kind: Kind::Mouse, percent, charging, estimated: false, pointer: Default::default(), usb: None }
     }
 
     #[test]

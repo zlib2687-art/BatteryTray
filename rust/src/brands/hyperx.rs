@@ -165,7 +165,7 @@ enum Family {
 
 fn family(vid: u16, pid: u16) -> Option<Family> {
     Some(match (vid, pid) {
-        (0x03F0, 0x05B7 | 0x0C9D | 0x069F | 0x0995) => Family::Cloud3,
+        (0x03F0, 0x05B7 | 0x0C9D | 0x069F | 0x0995 | 0x0FCC) => Family::Cloud3,
         (0x03F0, 0x06BE | 0x02CC) => Family::Cloud3S,
         (0x03F0, 0x0696 | 0x018B | 0x0D93 | 0x0C8C) => Family::Cloud2,
         (0x0951, 0x1718 | 0x16EA | 0x16EB) => Family::Kingston2,
