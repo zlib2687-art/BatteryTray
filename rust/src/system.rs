@@ -52,13 +52,30 @@ pub fn clock(unix: u64) -> String {
     }
 }
 
+/// « BatteryTray-Portable.exe » : rien n'est installé, tout reste dans le dossier du programme.
+pub fn is_portable_name(stem: &str) -> bool {
+    stem.to_lowercase().contains("portable")
+}
+
+/// Dossier du programme, si c'est la version portable.
+pub fn portable_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let portable = exe.file_stem().is_some_and(|s| is_portable_name(&s.to_string_lossy()));
+    portable.then(|| exe.parent().map(PathBuf::from)).flatten()
+}
+
+/// Nom du démarrage automatique : distinct, pour ne jamais toucher à celui de la version installée.
+fn run_value() -> &'static str {
+    if portable_dir().is_some() { "BatteryTrayRustPortable" } else { APP }
+}
+
 pub fn startup_enabled() -> bool {
-    let (key, value) = (wide(RUN_KEY), wide(APP));
+    let (key, value) = (wide(RUN_KEY), wide(run_value()));
     unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == ERROR_SUCCESS }
 }
 
 pub fn set_startup(exe: Option<&PathBuf>) -> bool {
-    let (key, value) = (wide(RUN_KEY), wide(APP));
+    let (key, value) = (wide(RUN_KEY), wide(run_value()));
     unsafe {
         match exe {
             Some(path) => {
@@ -114,7 +131,10 @@ pub fn install(silent: bool) {
 
 pub fn uninstall(silent: bool) {
     set_startup(None);
-    crate::watchdog::unregister();
+    // la tâche de surveillance appartient à la version installée
+    if portable_dir().is_none() {
+        crate::watchdog::unregister();
+    }
     if !silent {
         i18n::set("");
         message(t("uninstall.done"));
@@ -190,4 +210,19 @@ pub fn taskbar_color() -> u32 {
         }
     }
     if light_theme("SystemUsesLightTheme") { 0xFFF3F3F3 } else { 0xFF202020 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_by_file_name() {
+        assert!(is_portable_name("BatteryTray-Portable"));
+        assert!(is_portable_name("batterytray-portable (1)"));
+        assert!(!is_portable_name("BatteryTray"));
+        assert!(!is_portable_name("BatteryTray-Rust-Setup"));
+        // le programme de test n'est pas portable : les données restent à leur place habituelle
+        assert!(portable_dir().is_none() && run_value() == APP);
+    }
 }

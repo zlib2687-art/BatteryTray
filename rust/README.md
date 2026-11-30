@@ -50,6 +50,13 @@ cargo +stable-x86_64-pc-windows-gnu build --release
 
 Copiez `target\release\battery-tray.exe` sous un nom finissant par `Setup.exe` pour en faire l'installateur.
 Il s'installe dans `%LocalAppData%\Programs\BatteryTrayRust` ; données dans `%AppData%\BatteryTrayRust`.
+
+**Version portable** : le même exécutable, sous un nom contenant « Portable » (`BatteryTray-Portable.exe`). Rien n'est
+installé : réglages et historique restent dans `BatteryTray-donnees` à côté du fichier (le dossier doit être
+inscriptible), le démarrage avec Windows reste décoché tant qu'on ne le coche pas, sans redémarrage après un plantage ni
+placement automatique des icônes. Une seule version tourne à la fois : fermer l'autre avant. Pour l'enlever : décocher le
+démarrage, quitter, supprimer le fichier et son dossier.
+
 Désinstallation : `BatteryTray.exe --uninstall`, quitter, puis supprimer le dossier. Le programme n'est pas signé.
 
 ## Licence

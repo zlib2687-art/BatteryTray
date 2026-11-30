@@ -36,6 +36,9 @@ pub fn now() -> u64 {
 }
 
 pub fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::system::portable_dir() {
+        return dir.join("BatteryTray-donnees");
+    }
     PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("BatteryTrayRust")
 }
 
