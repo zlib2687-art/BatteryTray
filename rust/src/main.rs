@@ -41,7 +41,7 @@ fn main() {
         system::uninstall(silent);
         return;
     }
-    if system::is_setup() || args.iter().any(|a| a == "--install") {
+    if system::portable_dir().is_none() && (system::is_setup() || args.iter().any(|a| a == "--install")) {
         system::install(silent);
         return;
     }

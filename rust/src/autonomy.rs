@@ -5,7 +5,6 @@ use crate::i18n::{t, tf};
 
 const MAX_GAP_MINUTES: f64 = 12.0;
 const PRIOR_WEIGHT: f64 = 6.0;
-const MAX_LEARNED_OVER_RATED: f64 = 1.5;
 pub const MAX_LOWER_BOUND_HOURS: f64 = 24.0;
 const NOISE: u8 = 2;
 
@@ -74,6 +73,21 @@ fn crossings(samples: &[Sample], falling: bool) -> Vec<(u64, f64)> {
             let level = if falling { a.p - step } else { a.p + step };
             out.push((t, f64::from(level)));
         }
+    }
+    out
+}
+
+/// Retire le temps où l'appareil n'était pas lu (éteint, PC en veille) et n'a rien consommé : sinon la vitesse
+/// paraît trop faible et la durée trop longue. Les mesures anciennes sont rapprochées, la dernière ne bouge pas.
+fn without_idle_gaps(samples: &[Sample]) -> Vec<Sample> {
+    let mut out = samples.to_vec();
+    let mut removed = 0;
+    for i in (0..samples.len().saturating_sub(1)).rev() {
+        let (a, b) = (samples[i], samples[i + 1]);
+        if a.p == b.p && hours_between(a.t, b.t) * 60.0 > MAX_GAP_MINUTES {
+            removed += b.t - a.t;
+        }
+        out[i].t = a.t + removed;
     }
     out
 }
@@ -169,7 +183,7 @@ impl Estimator {
         }
         track.charge.clear();
 
-        let points = crossings(&track.discharge, true);
+        let points = crossings(&without_idle_gaps(&track.discharge), true);
         let measured = rate(&points, 3, 0.5);
         let n = track.discharge.len();
         if n >= 2 && track.discharge[n - 1].p < track.discharge[n - 2].p {
@@ -177,15 +191,17 @@ impl Estimator {
                 learn(&mut track.rate, solid);
             }
         }
+        // jamais plus optimiste que l'autonomie annoncée : au-delà, c'est du repos compté comme de l'usage
+        let slowest = rating.map_or(0.0, |full| 100.0 / full);
         let per_hour = match (measured, track.rate, rating) {
             (Some(m), _, Some(full)) => {
                 let count = points.len() as f64;
                 Some((count * m + PRIOR_WEIGHT * (100.0 / full)) / (count + PRIOR_WEIGHT))
             }
             (Some(m), _, None) => Some(m),
-            (None, Some(learned), Some(full)) => Some(learned.max(100.0 / (MAX_LEARNED_OVER_RATED * full))),
             (None, learned, _) => learned,
-        };
+        }
+        .map(|v: f64| v.max(slowest));
 
         let estimate = if let Some(per_hour) = per_hour {
             let level = points.last().map_or(f64::from(p), |&c| level_now(c, per_hour, now, true));
@@ -230,12 +246,15 @@ impl Estimator {
     }
 
     /// La durée affichée ne remonte jamais tant que le niveau ne remonte pas.
+    /// Le temps qui passe ne la fait baisser que de la valeur d'un point : un appareil au repos, dont le niveau
+    /// ne bouge pas, ne doit pas descendre jusqu'à « 1 min ».
     fn ratchet(track: &mut Track, estimate: Estimate, mut p: u8, now: u64) -> Estimate {
         let hours = match estimate {
             Estimate::Left(h) | Estimate::Rated(h) => h,
             other => return other,
         };
         let mut shown = hours;
+        let floor = hours * f64::from(p.saturating_sub(1)) / f64::from(p.max(1));
         if let Some((before, previous, at)) = track.shown {
             let gap = hours_between(at, now);
             if p > before.saturating_add(NOISE) || !(0.0..=72.0).contains(&gap) {
@@ -246,7 +265,7 @@ impl Estimator {
                 }
                 p = p.min(before);
             } else {
-                shown = hours.min((previous - gap).max(0.0));
+                shown = hours.min((previous - gap).max(floor.min(previous)));
                 p = p.min(before);
             }
         }
@@ -271,7 +290,7 @@ impl Estimator {
                 }
             }
             if let Some((p, h, at)) = t.shown {
-                text += &format!("{}\ta\t{p}\t{h}\t{at}\n", t.id);
+                text += &format!("{}\ta2\t{p}\t{h}\t{at}\n", t.id);
             }
         }
         text
@@ -297,7 +316,7 @@ impl Estimator {
                 }
                 ("r", 3) => e.track(f[0]).rate = valid(f[2]).filter(|&v| v > 0.0 && v <= 1000.0),
                 ("cr", 3) => e.track(f[0]).charge_rate = valid(f[2]).filter(|&v| v > 0.0 && v <= 1000.0),
-                ("a", 5) => {
+                ("a2", 5) => {
                     if let (Some(p), Some(h), Ok(at)) = (level(f[2]), valid(f[3]), f[4].parse()) {
                         e.track(f[0]).shown = Some((p, h, at));
                     }
@@ -368,6 +387,53 @@ mod tests {
         let mut e = Estimator::default();
         assert_eq!(e.apply(&reading(50, false), Some(50.0), 0), Estimate::Rated(25.0));
         assert_eq!(rated_hours("Razer DeathAdder V4 Pro"), Some(150.0));
+    }
+
+    #[test]
+    fn idle_device_does_not_count_down_to_zero() {
+        // appareil allumé mais au repos : le niveau reste à 49 % pendant 60 h
+        let mut e = Estimator::default();
+        let mut last = Estimate::None;
+        let mut previous = f64::MAX;
+        for step in 0..1800u64 {
+            last = e.apply(&reading(49, false), Some(50.0), step * 120);
+            let Estimate::Rated(h) = last else { panic!("{last:?}") };
+            assert!(h <= previous + 1e-9, "la durée remonte : {previous} -> {h}");
+            previous = h;
+        }
+        assert!(matches!(last, Estimate::Rated(h) if h >= 23.9 && h <= 24.5), "{last:?}");
+    }
+
+    #[test]
+    fn stuck_value_from_old_versions_is_forgotten() {
+        let mut e = Estimator::parse("a\ta\t49\t0\t1000\n");
+        assert_eq!(e.apply(&reading(49, false), Some(50.0), 1120), Estimate::Rated(24.5));
+    }
+
+    #[test]
+    fn never_longer_than_rated() {
+        // 1 point toutes les 5 h pour un appareil annoncé 50 h (2 points par heure)
+        let mut e = Estimator::default();
+        for step in 0..900u64 {
+            let level = 60 - (step / 150) as u8;
+            let estimate = e.apply(&reading(level, false), Some(50.0), step * 120);
+            let (Estimate::Left(h) | Estimate::Rated(h)) = estimate else { panic!("{estimate:?}") };
+            assert!(h <= f64::from(level) * 0.5 + 0.5, "{level} % : {h} h");
+        }
+    }
+
+    #[test]
+    fn time_switched_off_is_not_counted() {
+        // 3 points par heure, mais éteint 8 h après chaque heure d'usage
+        let mut e = Estimator::default();
+        let (mut now, mut last) = (0u64, Estimate::None);
+        for session in 0..6u64 {
+            for step in 0..=30u64 {
+                last = e.apply(&reading(80 - (session * 3 + step / 10) as u8, false), None, now + step * 120);
+            }
+            now += 3600 + 8 * 3600;
+        }
+        assert!(matches!(last, Estimate::Left(h) if h < 28.0), "{last:?}");
     }
 
     #[test]

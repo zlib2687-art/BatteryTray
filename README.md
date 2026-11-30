@@ -7,10 +7,16 @@ Aucun accès à Internet, aucune télémétrie, aucun droit administrateur.
 
 ## Installation
 
-Téléchargez [BatteryTray-Rust-Setup.exe](https://github.com/zlib2687-art/BatteryTray/releases/download/v0.27.0-rust/BatteryTray-Rust-Setup.exe)
+Téléchargez [BatteryTray-Rust-Setup.exe](https://github.com/zlib2687-art/BatteryTray/releases/download/v0.28.2-rust/BatteryTray-Rust-Setup.exe)
 (environ 1 Mo) et lancez-le. Ni Rust ni .NET à installer. Le fichier n'est pas signé : Windows peut afficher un avertissement
 SmartScreen. La somme de contrôle est sur la page de la
-[Release](https://github.com/zlib2687-art/BatteryTray/releases/tag/v0.27.0-rust).
+[Release](https://github.com/zlib2687-art/BatteryTray/releases/tag/v0.28.2-rust).
+
+**Sans installation** : téléchargez
+[BatteryTray-Portable.exe](https://github.com/zlib2687-art/BatteryTray/releases/download/v0.28.2-rust/BatteryTray-Portable.exe),
+placez-le dans un dossier où vous pouvez écrire et lancez-le. Réglages et historique restent à côté, dans
+`BatteryTray-donnees`. Pas de redémarrage après un plantage ni de placement automatique des icônes, et une seule version
+tourne à la fois. Détails : [`rust/`](rust/README.md).
 
 ## Ce que vous pouvez faire avec
 

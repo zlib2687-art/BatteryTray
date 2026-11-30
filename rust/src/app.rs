@@ -362,6 +362,10 @@ pub fn run() {
         }
         windows::register(instance);
         watchdog::clear_intentional_exit();
+        // portable déplacé : le démarrage avec Windows, s'il est coché, suit le fichier
+        if system::portable_dir().is_some() && system::startup_enabled() {
+            system::set_startup(std::env::current_exe().ok().as_ref());
+        }
         // enregistrée par l'application elle-même, seulement si c'est l'exemplaire installé
         if let Some(dir) = system::installed_dir() {
             std::thread::spawn(move || watchdog::register(&dir));
