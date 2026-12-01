@@ -1,6 +1,7 @@
 //! État de l'application, icônes de la barre et boucle de messages.
 
 use crate::autonomy::{self, Estimate, Estimator};
+use crate::history::History;
 use crate::devices::{Reader, Reading};
 use crate::i18n::{self, t, tf};
 use crate::pointer::Pointer;
@@ -53,6 +54,7 @@ pub struct App {
     pub state: State,
     pub settings: Settings,
     pub estimator: Estimator,
+    pub history: History,
     /// Identifiants des icônes déjà créées ; la position sert d'identifiant Windows.
     icons: Vec<String>,
     wake: Sender<()>,
@@ -134,7 +136,7 @@ impl App {
         if !d.online {
             t.dim
         } else if r.charging {
-            t.green
+            settings::color_of(self.settings.charge_color, light).map_or(t.green, |c| 0xFF00_0000 | c)
         } else if r.percent <= self.settings.red_below {
             0xFFE5_3935
         } else if r.percent < self.settings.orange_below {
@@ -154,9 +156,10 @@ impl App {
             return format!("{} · {time}", t("state.offline"));
         }
         if d.reading.charging {
-            return match d.estimate {
-                Estimate::Full(_) => format!("{} · {}", t("state.charging"), autonomy::describe(d.estimate).unwrap_or_default()),
-                _ => format!("{} · {time}", t("state.charging")),
+            // temps avant charge complète, ou « calcul en cours » tant qu'il n'est pas mesuré ; rien à 100 %
+            return match autonomy::describe(d.estimate) {
+                Some(text) => format!("{} · {text}", t("state.charging")),
+                None => format!("{} · {time}", t("state.charging")),
             };
         }
         match autonomy::describe(d.estimate) {
@@ -176,7 +179,7 @@ impl App {
                 let color = if !d.online {
                     0x8A8A8A
                 } else if r.charging {
-                    if light { 0x0F7B0F } else { 0x4CD964 }
+                    settings::color_of(self.settings.charge_color, light).unwrap_or(if light { 0x0F7B0F } else { 0x4CD964 })
                 } else if r.percent <= self.settings.red_below {
                     0xFF4540
                 } else if r.percent < self.settings.orange_below {
@@ -191,7 +194,7 @@ impl App {
                     if self.settings.icon_white { 0xFFFFFF } else { normal }
                 };
                 let label = match d.estimate {
-                    Estimate::Left(h) | Estimate::AtLeast(h) | Estimate::Rated(h) if self.settings.icon_time && d.online && !r.charging => {
+                    Estimate::Left(h) | Estimate::AtLeast(h) | Estimate::Rated(h) | Estimate::Full(h) if self.settings.icon_time && d.online => {
                         icon::time_label(h, if t("unit.d") == "j" { 'j' } else { 'd' })
                     }
                     _ => r.percent.to_string(),
@@ -261,6 +264,8 @@ impl App {
                 let pref = self.settings.pref(&d.reading.id);
                 let rating = (pref.rated > 0).then(|| f64::from(pref.rated)).or_else(|| autonomy::rated_hours(&d.reading.name));
                 d.estimate = self.estimator.apply(&d.reading, rating, now);
+                self.history.seed(&d.reading.id, self.estimator.samples(&d.reading.id));
+                self.history.record(&d.reading.id, d.reading.percent, now);
             }
         }
         self.refresh_icons();
@@ -273,6 +278,7 @@ impl App {
         if now.saturating_sub(self.saved_estimates) >= 300 {
             self.saved_estimates = now;
             settings::write_atomic("autonomie.tsv", &self.estimator.serialize());
+            settings::write_atomic("historique.tsv", &self.history.serialize(now));
         }
     }
 
@@ -299,13 +305,21 @@ impl App {
         self.refresh_icons();
     }
 
+    /// Tout ce qui n'est écrit que de temps en temps.
+    fn save_all(&self) {
+        self.state.save();
+        settings::write_atomic("autonomie.tsv", &self.estimator.serialize());
+        settings::write_atomic("historique.tsv", &self.history.serialize(state::now()));
+    }
+
     pub fn read_now(&self) {
         let _ = self.wake.send(());
     }
 
     /// Prend en compte des réglages validés dans la fenêtre.
     pub fn apply_settings(&mut self, new: Settings, startup: bool) {
-        self.settings = new;
+        let chart_range = self.settings.chart_range;
+        self.settings = Settings { chart_range, ..new };
         self.settings.normalize();
         i18n::set(&self.settings.language);
         settings::write_atomic("reglages.tsv", &self.settings.serialize());
@@ -386,6 +400,7 @@ pub fn run() {
                 state: State::load(),
                 settings,
                 estimator: Estimator::parse(&settings::read("autonomie.tsv")),
+                history: History::parse(&settings::read("historique.tsv")),
                 icons: Vec::new(),
                 wake,
                 taskbar_created: RegisterWindowMessageW(taskbar.as_ptr()),
@@ -407,6 +422,7 @@ pub fn run() {
 fn read_loop(window: isize, woken: mpsc::Receiver<()>) {
     let mut reader = Reader::default();
     let mut known: Vec<String> = Vec::new();
+    let mut retries = 0u32;
     loop {
         let blocked = BLOCKED.lock().map(|b| b.clone()).unwrap_or_default();
         if blocked != reader.blocked {
@@ -427,7 +443,8 @@ fn read_loop(window: isize, woken: mpsc::Receiver<()>) {
         }
         unsafe { PostMessageW(window as HWND, WM_READINGS, 0, 0) };
         system::trim();
-        let wait = if asleep { 20 } else { INTERVAL.load(Ordering::Relaxed) };
+        retries = if asleep { retries.saturating_add(1) } else { 0 };
+        let wait = if asleep && retries <= 15 { 20 } else { INTERVAL.load(Ordering::Relaxed) };
         // en attendant la prochaine lecture complète, on suit le DPI des souris
         let mut next = Instant::now() + Duration::from_secs(wait);
         let mut tick = 0u32;
@@ -528,14 +545,18 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
             with(|app| app.read_now());
             1
         }
+        // arrêt ou fermeture de session
+        WM_ENDSESSION if wparam != 0 => {
+            with(|app| app.save_all());
+            0
+        }
         WM_DESTROY => {
             with(|app| {
                 for i in 0..app.icons.len() {
                     Shell_NotifyIconW(NIM_DELETE, &base_data(window, i));
                 }
                 Shell_NotifyIconW(NIM_DELETE, &base_data(window, PLACEHOLDER));
-                app.state.save();
-                settings::write_atomic("autonomie.tsv", &app.estimator.serialize());
+                app.save_all();
             });
             PostQuitMessage(0);
             0

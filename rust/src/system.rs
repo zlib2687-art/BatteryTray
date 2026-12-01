@@ -52,6 +52,24 @@ pub fn clock(unix: u64) -> String {
     }
 }
 
+/// Secondes « locales » d'un instant : l'heure affichée au mur à ce moment-là.
+pub fn local_seconds(unix: u64) -> u64 {
+    let ticks = (unix + 11_644_473_600) * 10_000_000;
+    let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    unsafe {
+        let mut utc: SYSTEMTIME = std::mem::zeroed();
+        let mut local: SYSTEMTIME = std::mem::zeroed();
+        if FileTimeToSystemTime(&file_time, &mut utc) == 0 || SystemTimeToTzSpecificLocalTime(null(), &utc, &mut local) == 0 {
+            return unix;
+        }
+        let day = |s: &SYSTEMTIME| i64::from(s.wHour) * 3_600 + i64::from(s.wMinute) * 60;
+        // décalage du fuseau, ramené entre -12 h et +14 h
+        let offset = (day(&local) - day(&utc) + 43_200).rem_euclid(86_400) - 43_200;
+        let offset = if offset < -36_000 { offset + 86_400 } else { offset };
+        (unix as i64 + offset).max(0) as u64
+    }
+}
+
 /// « BatteryTray-Portable.exe » : rien n'est installé, tout reste dans le dossier du programme.
 pub fn is_portable_name(stem: &str) -> bool {
     stem.to_lowercase().contains("portable")

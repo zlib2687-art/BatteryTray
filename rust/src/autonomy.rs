@@ -134,6 +134,7 @@ fn observed_hours(samples: &[Sample]) -> f64 {
 }
 
 fn push(list: &mut Vec<Sample>, sample: Sample, keep_hours: f64) {
+    list.retain(|s| s.t <= sample.t); // horloge reculée
     if list.last().is_none_or(|l| sample.t.saturating_sub(l.t) >= 45) {
         list.push(sample);
     }
@@ -156,9 +157,10 @@ impl Estimator {
         &mut self.tracks[index]
     }
 
-    /// Mesures de la période de décharge en cours, pour le graphique.
+    /// Mesures pour le graphique : la charge en cours (la courbe monte), sinon la décharge.
     pub fn samples(&self, id: &str) -> Vec<Sample> {
-        self.tracks.iter().find(|t| t.id == id).map_or_else(Vec::new, |t| t.discharge.clone())
+        // la liste de charge est vidée à chaque lecture hors charge
+        self.tracks.iter().find(|t| t.id == id).map_or_else(Vec::new, |t| if t.charge.is_empty() { t.discharge.clone() } else { t.charge.clone() })
     }
 
     /// `rating` : autonomie annoncée (saisie ou connue) pour ce modèle.
@@ -220,16 +222,24 @@ impl Estimator {
         Self::ratchet(track, estimate, p, now)
     }
 
-    fn charge(track: &mut Track, p: u8, now: u64) -> Estimate {
-        if track.charge.last().is_some_and(|l| p < l.p) {
-            track.charge.clear();
+    fn charge(track: &mut Track, mut p: u8, now: u64) -> Estimate {
+        if let Some(last) = track.charge.last() {
+            if hours_between(last.t, now) * 60.0 > MAX_GAP_MINUTES {
+                // coupure (PC éteint, appareil débranché sans être lu) : les anciennes mesures fausseraient la pente
+                track.charge.clear();
+            } else if p < last.p && last.p - p <= NOISE {
+                p = last.p; // oscillation : la courbe de charge est gardée
+            } else if p < last.p {
+                track.charge.clear();
+            }
         }
         push(&mut track.charge, Sample { t: now, p }, 12.0);
         if p >= 100 {
             return Estimate::None;
         }
         let points = crossings(&track.charge, false);
-        let measured = rate(&points, 3, 0.25);
+        // la charge est rapide : six minutes de montée suffisent pour un premier temps
+        let measured = rate(&points, 3, 0.1);
         let n = track.charge.len();
         if n >= 2 && track.charge[n - 1].p > track.charge[n - 2].p {
             if let Some(solid) = rate(&points, 5, 0.5) {
@@ -444,6 +454,56 @@ mod tests {
             last = e.apply(&reading(50 + (step / 4) as u8, true), None, step * 120);
         }
         assert!(matches!(last, Estimate::Full(h) if h > 4.0 && h < 7.0), "{last:?}");
+    }
+
+    #[test]
+    fn charge_time_shows_within_ten_minutes() {
+        // 1 point toutes les 2 min : 50 % restants prennent 100 min
+        let mut e = Estimator::default();
+        let mut last = Estimate::None;
+        for step in 0..=10u64 {
+            last = e.apply(&reading(45 + (step / 2) as u8, true), None, step * 60);
+        }
+        assert!(matches!(last, Estimate::Full(h) if h > 1.4 && h < 2.0), "{last:?}");
+    }
+
+    #[test]
+    fn graph_rises_while_charging() {
+        let mut e = Estimator::default();
+        e.apply(&reading(40, false), None, 0);
+        for (i, level) in [40u8, 45, 44, 52, 60].into_iter().enumerate() {
+            e.apply(&reading(level, true), None, 120 * (i as u64 + 1));
+        }
+        let levels: Vec<u8> = e.samples("a").iter().map(|s| s.p).collect();
+        assert_eq!(levels, [40, 45, 45, 52, 60]);
+        // débranché : le graphique revient à la décharge
+        e.apply(&reading(60, false), None, 720);
+        e.apply(&reading(59, false), None, 840);
+        assert!(e.samples("a").windows(2).all(|w| w[1].p <= w[0].p));
+    }
+
+    #[test]
+    fn charge_after_a_break_is_measured_afresh() {
+        let mut e = Estimator::default();
+        // dix minutes de charge, PC éteint huit heures, puis la charge reprend plus haut
+        for step in 0..=5u64 {
+            e.apply(&reading(20 + step as u8, true), None, step * 120);
+        }
+        let mut last = Estimate::None;
+        for step in 0..=10u64 {
+            last = e.apply(&reading(40 + (step / 2) as u8, true), None, 30_000 + step * 60);
+        }
+        // 1 point toutes les 2 min : 55 % restants en moins de 2 h 15, pas en une dizaine d'heures
+        assert!(matches!(last, Estimate::Full(h) if h < 2.25), "{last:?}");
+    }
+
+    #[test]
+    fn clock_set_back_does_not_freeze_the_measures() {
+        let mut e = Estimator::default();
+        e.apply(&reading(80, false), None, 10_000_000);
+        e.apply(&reading(79, false), None, 1_000);
+        e.apply(&reading(78, false), None, 1_200);
+        assert_eq!(e.samples("a").iter().map(|s| s.p).collect::<Vec<_>>(), [79, 78]);
     }
 
     #[test]

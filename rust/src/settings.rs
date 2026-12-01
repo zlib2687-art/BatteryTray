@@ -52,6 +52,10 @@ pub struct Settings {
     pub theme: u8,
     /// Icônes de la barre en blanc (les couleurs d'alerte et de charge restent).
     pub icon_white: bool,
+    /// Couleur d'un appareil en charge : 0 = vert, sinon rang dans `COLORS` à partir de 1.
+    pub charge_color: u8,
+    /// Durée du graphique, rang dans `history::CHART_DAYS`.
+    pub chart_range: u8,
     pub tooltip: bool,
     /// Casque G435 sur son ancien récepteur : chaque lecture coupe le son, donc sur demande seulement.
     pub g435_acb: bool,
@@ -75,6 +79,8 @@ impl Default for Settings {
             icon_ring: true,
             theme: 0,
             icon_white: false,
+            charge_color: 0,
+            chart_range: 0,
             tooltip: true,
             g435_acb: false,
             devices: Vec::new(),
@@ -110,6 +116,8 @@ impl Settings {
             self.language.clear();
         }
         self.theme = self.theme.min(THEMES.len() as u8 - 1);
+        self.charge_color = self.charge_color.min(COLORS.len() as u8);
+        self.chart_range = self.chart_range.min(crate::history::CHART_DAYS.len() as u8 - 1);
         self.poll_minutes = self.poll_minutes.clamp(1, 60);
         self.scale = self.scale.clamp(70, 200);
         self.orange_below = self.orange_below.clamp(2, 100);
@@ -139,6 +147,7 @@ impl Settings {
         text += &format!("lang\t{}\n", self.language);
         text += &format!("icon_time\t{}\nring\t{}\npanel_theme\t{}\n", self.icon_time as u8, self.icon_ring as u8, self.theme);
         text += &format!("icon_white\t{}\ntooltip\t{}\ng435_acb\t{}\n", self.icon_white as u8, self.tooltip as u8, self.g435_acb as u8);
+        text += &format!("charge_color\t{}\nchart\t{}\n", self.charge_color, self.chart_range);
         for d in &self.devices {
             let name: String = d.name.chars().filter(|c| !c.is_control()).collect();
             text += &format!("device\t{}\t{}\t{}\t{}\t{}\t{}\n", d.id, d.hidden as u8, name, d.low, d.rated, d.color);
@@ -204,6 +213,8 @@ impl Settings {
                 "icon_time" => s.icon_time = n == 1,
                 "ring" => s.icon_ring = n == 1,
                 "icon_white" => s.icon_white = n == 1,
+                "charge_color" => s.charge_color = small,
+                "chart" => s.chart_range = small,
                 "tooltip" => s.tooltip = n == 1,
                 "g435_acb" => s.g435_acb = n == 1,
                 "panel_theme" => s.theme = small,
@@ -238,7 +249,7 @@ mod tests {
     fn round_trip() {
         let mut s = Settings { scale: 125, brand_colors: false, language: "ar-TN".into(), icon_ring: true, theme: 3, ..Default::default() };
         s.devices.push(Pref { id: "a".into(), hidden: true, name: "Ma souris".into(), low: 30, rated: 80, color: 3, skip: Some((0x1532, 0x00BF)), icon: 3 });
-        (s.icon_white, s.tooltip, s.g435_acb) = (true, false, true);
+        (s.icon_white, s.tooltip, s.g435_acb, s.charge_color, s.chart_range) = (true, false, true, 6, 2);
         assert_eq!(Settings::parse(&s.serialize()), s);
         assert_eq!(s.blocked(), [(0x1532, 0x00BF)]);
         let old = |n: u32| Settings::parse(&format!("theme\t{n}")).theme;
@@ -255,7 +266,8 @@ mod tests {
     fn absurd_values_are_repaired() {
         // réglages absents : infobulle active, G435 et blanc coupés ; pictogramme hors liste ramené
         let d = Settings::parse("device\ta\t0\t\t0\t0\npicto\ta\t200");
-        assert!(d.tooltip && !d.g435_acb && !d.icon_white);
+        assert!(d.tooltip && !d.g435_acb && !d.icon_white && d.charge_color == 0);
+        assert_eq!(Settings::parse("charge_color\t200").charge_color, 8);
         assert_eq!(d.devices[0].icon, 6);
         let s = Settings::parse("poll\t100000\norange\t0\nred\t90\nlow\t0\nn'importe quoi");
         assert_eq!((s.poll_minutes, s.orange_below, s.red_below, s.low_threshold), (60, 2, 1, 1));
