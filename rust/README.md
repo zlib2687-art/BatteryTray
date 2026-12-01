@@ -34,7 +34,10 @@ l'application écoute passivement les annonces Bluetooth ; rien n'est envoyé su
 - Redémarrage automatique après un plantage (tâche planifiée, sans fenêtre), sauf après « Quitter »
 - 20 langues (traductions rédigées par une IA, à faire relire), arabe, persan et hébreu de droite à gauche. Aucun accès réseau, aucune télémétrie, aucun droit administrateur.
 
-Une durée « (annoncée) » vient d'une valeur de départ connue pour le modèle, pas d'une mesure.
+Quand l'autonomie du modèle est connue (ou saisie dans les paramètres), la durée est le niveau multiplié par cette
+autonomie, marquée « (annoncée) ». Elle n'est ajustée qu'après une longue mesure (20 points perdus sur 8 heures lues), et
+d'un tiers au plus. Si l'appareil consomme beaucoup plus (souris à 4000 ou 8000 Hz), saisissez son autonomie. Pour les
+autres modèles, la durée est mesurée : elle demande au moins 5 points perdus et 2 heures de lecture.
 
 ## Limites
 
