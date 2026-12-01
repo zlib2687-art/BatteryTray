@@ -7,13 +7,15 @@ use crate::strings::LANGUAGES;
 use crate::settings::{color_of, Settings, COLORS, POLL_CHOICES, SCALE_CHOICES, THEMES};
 
 pub const WIDTH: f32 = 720.0;
-pub const HEIGHT: f32 = 590.0;
+pub const HEIGHT: f32 = 640.0;
 const NAV: f32 = 196.0;
 const LEFT: f32 = NAV + 20.0;
 const CARD: f32 = WIDTH - LEFT - 20.0;
 /// Liste des langues : « Windows » puis les langues traduites.
 const CHOICES: usize = LANGUAGES.len() + 1;
 const VISIBLE: usize = 10;
+/// Appareils par page.
+const PER_PAGE: usize = 4;
 const ITEM: f32 = 28.0;
 const PAGES: [(char, &str); 4] = [('\u{E713}', "set.general"), ('\u{E7F4}', "set.display"), ('\u{EA8F}', "set.notifs"), ('\u{E772}', "set.devices")];
 
@@ -78,6 +80,8 @@ pub enum Action {
     Color(u8),
     /// Pictogramme de l'appareil choisi (0 = automatique).
     Icon(u8),
+    /// Couleur d'un appareil en charge (0 = vert).
+    ChargeColor(u8),
     EditName,
     Move(i32),
     /// Ne plus interroger l'appareil choisi, ou l'interroger à nouveau.
@@ -138,6 +142,7 @@ impl Draft {
                     self.settings.devices[i].color = choice;
                 }
             }
+            Action::ChargeColor(choice) => self.settings.charge_color = choice,
             Action::Icon(choice) => {
                 if let Some(i) = self.current() {
                     self.settings.devices[i].icon = choice;
@@ -317,7 +322,8 @@ pub fn draw(c: &Canvas, d: &Draft, light: bool) -> Zones {
             toggle(c, &t, &mut zones, at(5), crate::i18n::t("set.iconRing"), s.icon_ring, Toggle::IconRing);
             toggle(c, &t, &mut zones, at(6), crate::i18n::t("set.iconWhite"), s.icon_white, Toggle::IconWhite);
             toggle(c, &t, &mut zones, at(7), crate::i18n::t("set.tooltip"), s.tooltip, Toggle::Tooltip);
-                    }
+            draw_colors(c, &t, &mut zones, at(8), crate::i18n::t("set.chargeColor"), s.charge_color, Action::ChargeColor);
+        }
         2 => {
             toggle(c, &t, &mut zones, at(0), crate::i18n::t("menu.notifyLow"), s.notify_low, Toggle::NotifyLow);
             toggle(c, &t, &mut zones, at(1), crate::i18n::t("menu.notifyFull"), s.notify_full, Toggle::NotifyFull);
@@ -334,7 +340,7 @@ pub fn draw(c: &Canvas, d: &Draft, light: bool) -> Zones {
         draw_languages(c, &t, &mut zones, d, at(2));
     }
     if d.page == 1 {
-        draw_themes(c, &t, &mut zones, d, at(8));
+        draw_themes(c, &t, &mut zones, d, at(9));
     }
     zones
 }
@@ -406,8 +412,8 @@ fn draw_languages(c: &Canvas, theme: &Theme, zones: &mut Zones, d: &Draft, y: f3
 }
 
 /// Pastilles de couleur : « automatique » (cercle vide) puis les couleurs proposées.
-fn draw_colors(c: &Canvas, theme: &Theme, zones: &mut Zones, y: f32, chosen: u8) {
-    let r = row(c, theme, y, t("set.col.color"));
+fn draw_colors(c: &Canvas, theme: &Theme, zones: &mut Zones, y: f32, label: &str, chosen: u8, action: fn(u8) -> Action) {
+    let r = row(c, theme, y, label);
     let light = crate::gfx::is_light(theme.back);
     let start = r.x + r.w - 14.0 - (COLORS.len() + 1) as f32 * 28.0;
     for choice in 0..=COLORS.len() as u8 {
@@ -422,7 +428,7 @@ fn draw_colors(c: &Canvas, theme: &Theme, zones: &mut Zones, y: f32, chosen: u8)
         if choice == chosen {
             c.stroke(rect(dot.x - 3.0, dot.y - 3.0, 28.0, 28.0), 14.0, theme.text, 1.6);
         }
-        zones.push((dot, Action::Color(choice)));
+        zones.push((dot, action(choice)));
     }
 }
 
@@ -463,8 +469,17 @@ fn draw_devices(c: &Canvas, theme: &Theme, zones: &mut Zones, d: &Draft) {
         c.text(rect(LEFT, 58.0, CARD, 30.0), t("flyout.empty"), 13.0, theme.sub, Align::Left);
         return;
     }
+    // quatre appareils par page : la page est celle de l'appareil choisi
+    let first = d.selected / PER_PAGE * PER_PAGE;
+    if listed.len() > PER_PAGE {
+        let label = format!("{} / {}", first / PER_PAGE + 1, listed.len().div_ceil(PER_PAGE));
+        c.text(rect(LEFT + CARD - 150.0, 16.0, 70.0, 28.0), &label, 12.0, theme.sub, Align::Right);
+        button(c, theme, zones, rect(LEFT + CARD - 70.0, 16.0, 32.0, 28.0), "‹", false, Action::Select(first.saturating_sub(PER_PAGE)));
+        let next = if first + PER_PAGE < listed.len() { first + PER_PAGE } else { d.selected };
+        button(c, theme, zones, rect(LEFT + CARD - 32.0, 16.0, 32.0, 28.0), "›", false, Action::Select(next));
+    }
     let mut y = 56.0;
-    for (position, &i) in listed.iter().enumerate().take(4) {
+    for (position, &i) in listed.iter().enumerate().skip(first).take(PER_PAGE) {
         let pref = &d.settings.devices[i];
         let Some(known) = d.known.iter().find(|k| k.id == pref.id) else { continue };
         let r = rect(LEFT, y, CARD, 30.0);
@@ -508,7 +523,7 @@ fn draw_devices(c: &Canvas, theme: &Theme, zones: &mut Zones, d: &Draft) {
     let rated = if pref.rated == 0 { t("ui.auto").to_string() } else { format!("{} h", pref.rated) };
     stepper(c, theme, zones, y, t("set.col.rated"), &rated, Field::Rated);
     y += 48.0;
-    draw_colors(c, theme, zones, y, pref.color);
+    draw_colors(c, theme, zones, y, t("set.col.color"), pref.color, Action::Color);
     y += 48.0;
     draw_icons(c, theme, zones, y, pref.icon);
     y += 48.0;

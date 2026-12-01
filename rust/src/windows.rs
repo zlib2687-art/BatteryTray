@@ -5,6 +5,7 @@ use crate::autonomy::Sample;
 use crate::devices::Kind;
 use crate::flyout::{self, Chart, Hit, Model, Row};
 use crate::gfx::{self, Style};
+use crate::history::CHART_DAYS;
 use crate::i18n::{self, t};
 use crate::strings::LANGUAGES;
 use crate::panel::{self, Action, Draft, Known};
@@ -18,6 +19,7 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::*;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const FLYOUT: &str = "BatteryTrayRustFlyout";
@@ -87,14 +89,18 @@ fn build_model(app: &App, expanded: Option<&str>) -> Model {
             status: app.status_color(d, light),
         })
         .collect();
-    let expanded = expanded.filter(|id| rows.iter().any(|r| r.id == *id)).map(|id| (id.to_string(), chart(app.estimator.samples(id))));
+    let range = app.settings.chart_range;
+    let now = crate::state::now();
+    let expanded = expanded.and_then(|id| rows.iter().find(|r| r.id == id)).map(|r| {
+        let samples = app.history.window(&r.id, CHART_DAYS[usize::from(range)], now, (!r.offline).then_some(r.percent));
+        (r.id.clone(), chart(samples, range, now))
+    });
     Model { rows, light, back, style, expanded }
 }
 
-fn chart(samples: Vec<Sample>) -> Chart {
-    let first = samples.first().map_or_else(String::new, |s| system::clock(s.t));
-    let last = samples.last().map_or_else(String::new, |s| system::clock(s.t));
-    Chart { samples, first, last }
+fn chart(samples: Vec<Sample>, range: u8, now: u64) -> Chart {
+    let start = now.saturating_sub(u64::from(CHART_DAYS[usize::from(range)]) * 86_400);
+    Chart { samples, start, end: now, range, local: system::local_seconds }
 }
 
 /// Écran sous la souris : zone de travail et facteur d'échelle.
@@ -250,7 +256,17 @@ unsafe extern "system" fn flyout_proc(window: HWND, msg: u32, wparam: WPARAM, lp
                 f.hover = hover;
                 changed
             });
+            // prévenu quand la souris sort : l'étiquette du survol ne doit pas rester
+            let mut leave = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: window, dwHoverTime: 0 };
+            TrackMouseEvent(&mut leave);
             if changed {
+                redraw(window);
+            }
+            0
+        }
+        // WM_MOUSELEAVE
+        0x02A3 => {
+            if FLY.with(|f| f.borrow_mut().as_mut().is_some_and(|f| f.hover.take().is_some())) {
                 redraw(window);
             }
             0
@@ -262,15 +278,27 @@ unsafe extern "system" fn flyout_proc(window: HWND, msg: u32, wparam: WPARAM, lp
                 let (x, y) = point(lparam, f.scale);
                 let hit = flyout::hit(&f.model, logical(x, flyout::WIDTH), y)?;
                 let id = match hit {
-                    Hit::Row(i) => Some(f.model.rows[i].id.clone()),
+                    Hit::Row(i) | Hit::Point(i, _) | Hit::Gap(i, _) => Some(f.model.rows[i].id.clone()),
                     Hit::Gear => None,
+                    // la carte dépliée reste ouverte, sur la nouvelle durée
+                    Hit::Range(range) => {
+                        let open = f.model.expanded.as_ref().map(|e| e.0.clone());
+                        return Some((open.clone(), open, Some(range)));
+                    }
                 };
-                Some((id, f.model.expanded.as_ref().map(|e| e.0.clone())))
+                Some((id, f.model.expanded.as_ref().map(|e| e.0.clone()), None))
             });
             match click {
+                Some((_, open, Some(range))) => {
+                    app::with(|a| {
+                        a.settings.chart_range = range;
+                        crate::settings::write_atomic("reglages.tsv", &a.settings.serialize());
+                    });
+                    rebuild(open);
+                }
                 // un seul graphique ouvert à la fois
-                Some((Some(id), open)) => rebuild((open.as_deref() != Some(id.as_str())).then_some(id)),
-                Some((None, _)) => {
+                Some((Some(id), open, None)) => rebuild((open.as_deref() != Some(id.as_str())).then_some(id)),
+                Some((None, _, None)) => {
                     close_flyout();
                     open_settings();
                 }
@@ -488,12 +516,12 @@ pub fn previews(folder: &str) {
             panel::draw(c, &draft, light);
         });
     }
-    let samples: Vec<Sample> = (0..=24).map(|i| Sample { t: 1_795_800_000 + i * 600, p: 80 - (i / 3) as u8 }).collect();
+    let samples: Vec<Sample> = (0..=144).filter(|i| !(40..70).contains(i)).map(|i| Sample { t: 1_795_800_000 + i * 600, p: if i < 90 { 80 - (i / 3) as u8 } else { 51 + ((i - 90).min(40)) as u8 } }).collect();
     let names = [("a", "Razer DeathAdder V4 Pro", Kind::Mouse), ("b", "G502 LIGHTSPEED", Kind::Mouse), ("c", "Logitech PRO X 2", Kind::Headset)];
     for light in [false, true] {
         let t = gfx::theme(light);
         let suffix = if light { "clair" } else { "sombre" };
-        let values = [(72u8, false, false, false, "reste ≈ 2 j 5 h · 01:40", t.accent), (100, true, true, false, "hors ligne · 01:12", t.dim), (31, false, false, true, "en charge · plein dans ≈ 1 h 6 min", t.green)];
+        let values = [(72u8, false, false, false, "reste ≈ 2 j 5 h · 01:40", t.accent), (100, true, true, false, "hors ligne · 01:12", t.dim), (31, false, false, true, "en charge · plein dans ≈ 1 h 6 min", 0xFF00_0000 | crate::settings::color_of(6, light).unwrap_or_default())];
         let rows = names
             .iter()
             .zip(values)
@@ -502,8 +530,14 @@ pub fn previews(folder: &str) {
                 extra: if kind == Kind::Mouse && !offline { "1600 DPI · 1000 Hz".into() } else { String::new() },
             })
             .collect();
-        let model = Model { rows, light, back: None, style: Style::Solid, expanded: Some(("a".into(), chart(samples.clone()))) };
+        let model = Model { rows, light, back: None, style: Style::Solid, expanded: Some(("a".into(), chart(samples.clone(), 0, 1_795_800_000 + 86_400))) };
         gfx::render_png(&format!("{folder}\\flyout-{suffix}.png"), flyout::WIDTH, flyout::height(&model), 2.0, |c| flyout::draw(c, &model, None));
+        gfx::render_png(&format!("{folder}\\flyout-survol-{suffix}.png"), flyout::WIDTH, flyout::height(&model), 2.0, |c| flyout::draw(c, &model, Some(Hit::Point(0, 30))));
+        gfx::render_png(&format!("{folder}\\flyout-coupure-{suffix}.png"), flyout::WIDTH, flyout::height(&model), 2.0, |c| flyout::draw(c, &model, Some(Hit::Gap(0, 40))));
+        // courbe montante d'un appareil en charge
+        let rising: Vec<Sample> = (0..=24).map(|i| Sample { t: 1_795_800_000 + i * 180, p: 8 + i as u8 }).collect();
+        let charging = Model { rows: model.rows.iter().map(|r| Row { id: r.id.clone(), name: r.name.clone(), line: r.line.clone(), extra: r.extra.clone(), ..*r }).collect(), light, back: None, style: Style::Solid, expanded: Some(("c".into(), chart(rising, 0, 1_795_800_000 + 24 * 180))) };
+        gfx::render_png(&format!("{folder}\\flyout-charge-{suffix}.png"), flyout::WIDTH, flyout::height(&charging), 2.0, |c| flyout::draw(c, &charging, None));
         // aperçu avec une barre des tâches colorée
         let accent = Model { rows: Vec::new(), light: false, back: Some(0xFF1F3A68), style: Style::Solid, expanded: None };
         let accent = Model { rows: model.rows.iter().map(|r| Row { id: r.id.clone(), name: r.name.clone(), line: r.line.clone(), extra: r.extra.clone(), ..*r }).collect(), ..accent };
@@ -532,5 +566,15 @@ pub fn previews(folder: &str) {
                 panel::draw(c, &draft, light);
             });
         }
+        // six appareils : deuxième page de la liste
+        let ids = ["a", "b", "c", "d", "e", "f"];
+        let mut many = Settings::default();
+        many.devices = ids.iter().map(|id| Pref { id: (*id).into(), ..Default::default() }).collect();
+        let known = ids.iter().map(|id| Known { id: (*id).into(), name: format!("Appareil {}", id.to_uppercase()), kind: Kind::Mouse, usb: None }).collect();
+        let draft = Draft { settings: many, startup: true, known, page: 3, selected: 4, editing: false, list: None, themes: false };
+        gfx::render_png(&format!("{folder}\\parametres-pages-{suffix}.png"), panel::WIDTH, panel::HEIGHT, 1.0, |c| {
+            c.mirrored(panel::WIDTH);
+            panel::draw(c, &draft, light);
+        });
     }
 }

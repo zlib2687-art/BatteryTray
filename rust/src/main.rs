@@ -10,6 +10,7 @@ mod flyout;
 mod generic;
 mod gfx;
 mod hid;
+mod history;
 mod i18n;
 mod icon;
 mod panel;

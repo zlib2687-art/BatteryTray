@@ -25,7 +25,10 @@ l'application écoute passivement les annonces Bluetooth ; rien n'est envoyé su
 - Thème du panneau : automatique (couleur de la barre des tâches), sombre (noir), clair ou transparent
 - Icônes placées d'office à côté de l'horloge, hors du menu « ^ » : l'application écrit ce réglage de Windows (non
   documenté) pour ses seules icônes, et seulement tant que vous n'avez rien choisi. Une icône que vous rangez dans « ^ » y reste.
-- Panneau au clic : cartes, autonomie et temps de charge estimés, graphique depuis la dernière charge
+- Panneau au clic : cartes, autonomie estimée et, en charge, durée restante avant la charge complète
+- Historique en courbe sur 1, 7 ou 30 jours, au choix : repères d'heures et de dates, niveau et heure au survol ; la ligne
+  est coupée quand rien n'a été lu pendant plus de 15 minutes (PC ou appareil éteint)
+- Couleur « en charge » au choix (paramètres, page Affichage)
 - Paramètres (double-clic) : actualisation, démarrage avec Windows, taille, couleurs, seuils, notifications, appareils
 - Notifications « batterie faible » et « charge terminée »
 - Redémarrage automatique après un plantage (tâche planifiée, sans fenêtre), sauf après « Quitter »
@@ -37,7 +40,8 @@ Une durée « (annoncée) » vient d'une valeur de départ connue pour le modèl
 
 - La prise en charge peut varier selon le modèle et son micrologiciel : les protocoles des marques ne sont pas officiels.
 - Un appareil qui ne répond pas à une lecture n'a plus de valeur à jour ; le détail gauche / droite / boîtier des écouteurs
-  n'est pas affiché. Pas d'historique sur 30 jours.
+  n'est pas affiché.
+- L'historique reste sur le PC (`historique.tsv`) et se remplit avec le temps.
 - Le suivi du DPI interroge la souris souvent : un effet en jeu n'est pas exclu.
 - Mémoire mesurée sur le PC de développement (0.18) : environ 3,4 à 4,5 Mo engagés ; mémoire de travail entre 0,4 et 15 Mo.
 
