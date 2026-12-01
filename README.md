@@ -7,13 +7,13 @@ Aucun accès à Internet, aucune télémétrie, aucun droit administrateur.
 
 ## Installation
 
-Téléchargez [BatteryTray-Rust-Setup.exe](https://github.com/zlib2687-art/BatteryTray/releases/download/v0.31.2-rust/BatteryTray-Rust-Setup.exe)
+Téléchargez [BatteryTray-Rust-Setup.exe](https://github.com/zlib2687-art/BatteryTray/releases/download/v0.31.4-rust/BatteryTray-Rust-Setup.exe)
 (environ 1 Mo) et lancez-le. Ni Rust ni .NET à installer. Le fichier n'est pas signé : Windows peut afficher un avertissement
 SmartScreen. La somme de contrôle est sur la page de la
-[Release](https://github.com/zlib2687-art/BatteryTray/releases/tag/v0.31.2-rust).
+[Release](https://github.com/zlib2687-art/BatteryTray/releases/tag/v0.31.4-rust).
 
 **Sans installation** : téléchargez
-[BatteryTray-Portable.exe](https://github.com/zlib2687-art/BatteryTray/releases/download/v0.31.2-rust/BatteryTray-Portable.exe),
+[BatteryTray-Portable.exe](https://github.com/zlib2687-art/BatteryTray/releases/download/v0.31.4-rust/BatteryTray-Portable.exe),
 placez-le dans un dossier où vous pouvez écrire et lancez-le. Réglages et historique restent à côté, dans
 `BatteryTray-donnees`. Pas de redémarrage après un plantage ni de placement automatique des icônes, et une seule version
 tourne à la fois. Détails : [`rust/`](rust/README.md).
@@ -25,7 +25,7 @@ tourne à la fois. Détails : [`rust/`](rust/README.md).
   elles y restent).
 - **Afficher le temps restant sur l'icône**, ou le pourcentage, à la place de l'anneau.
 - **Donner une couleur à chaque appareil** pour les reconnaître sans lire.
-- **Savoir quand recharger** : autonomie estimée et, en charge, durée restante avant la charge complète.
+- **Savoir quand recharger** : autonomie estimée (d'après l'autonomie annoncée quand elle est connue) et, en charge, durée restante avant la charge complète.
 - **Suivre la batterie dans le temps** : courbe sur 1, 7 ou 30 jours au choix, niveau et heure au survol, ligne coupée quand
   le PC ou l'appareil était éteint. Elle monte pendant la charge, dans la couleur de votre choix.
 - **Être prévenu** avant la panne (« batterie faible ») et à la fin de la charge, avec les seuils de votre choix.
